@@ -1,0 +1,206 @@
+"""
+WiFi + UDP link.
+
+Owns: the WLAN interface, the control socket, the discovery beacon, and
+the outbound telemetry/log path.
+
+Does NOT own: any decision about motors. On receipt of a control frame it
+updates the shared ControlState and nothing else. That restriction is the
+whole point of the file boundary - see control_state.py.
+"""
+
+try:
+    import asyncio
+except ImportError:  # MicroPython < 1.21
+    import uasyncio as asyncio
+
+import network
+import socket
+
+import constants
+from clock import now_ms
+from comms import protocol
+
+
+def _broadcast_addr(ip, netmask):
+    """Derive the subnet broadcast address, e.g. 192.168.43.5/255.255.255.0
+    -> 192.168.43.255. Hotspot subnets vary, so this is computed, never
+    assumed to be x.x.x.255."""
+    try:
+        ip_parts = [int(p) for p in ip.split(".")]
+        mask_parts = [int(p) for p in netmask.split(".")]
+        return ".".join(
+            str((ip_parts[i] & mask_parts[i]) | (~mask_parts[i] & 0xFF))
+            for i in range(4)
+        )
+    except Exception:
+        return "255.255.255.255"
+
+
+class Link:
+    def __init__(self, state, telemetry):
+        self.state = state
+        self.telemetry = telemetry        # for logging; telemetry calls back in
+        self.wlan = None
+        self.sock = None
+        self.ip = None
+        self.broadcast_ip = None
+        self.connected = False
+        self.beacon_seq = 0
+        self.tx_errors = 0
+        self._connect_attempts = 0
+
+    # ------------------------------------------------------------- wifi
+    def _log(self, level, msg):
+        if self.telemetry:
+            self.telemetry.log(level, msg)
+
+    async def _connect_once(self):
+        wlan = self.wlan
+        if wlan.isconnected():
+            return True
+
+        self._log("INFO", "wifi connecting to %s" % constants.WIFI_SSID)
+        try:
+            wlan.disconnect()
+        except Exception:
+            pass
+        wlan.connect(constants.WIFI_SSID, constants.WIFI_PASSWORD)
+
+        waited = 0
+        while waited < constants.WIFI_CONNECT_TIMEOUT_MS:
+            if wlan.isconnected():
+                return True
+            # status() < 0 means a terminal failure (bad password, no AP)
+            try:
+                if wlan.status() < 0:
+                    self._log("ERROR", "wifi failed, status=%d" % wlan.status())
+                    return False
+            except Exception:
+                pass
+            await asyncio.sleep_ms(constants.WIFI_POLL_MS)
+            waited += constants.WIFI_POLL_MS
+
+        self._log("WARN", "wifi connect timed out")
+        return False
+
+    def _open_socket(self):
+        if self.sock:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.bind(("0.0.0.0", constants.CONTROL_PORT))
+        s.setblocking(False)
+        self.sock = s
+
+    def _on_connected(self):
+        cfg = self.wlan.ifconfig()
+        self.ip, netmask = cfg[0], cfg[1]
+        self.broadcast_ip = _broadcast_addr(self.ip, netmask)
+        self._open_socket()
+        self.connected = True
+        self._log("INFO", "wifi up ip=%s bcast=%s" % (self.ip, self.broadcast_ip))
+
+    async def task_wifi(self):
+        """Connect, then supervise. Retries with backoff, forever."""
+        self.wlan = network.WLAN(network.STA_IF)
+        self.wlan.active(True)
+        try:
+            self.wlan.config(hostname=constants.WIFI_HOSTNAME)
+        except Exception:
+            pass
+        if not constants.WIFI_POWER_SAVE:
+            try:
+                self.wlan.config(pm=0xA11140)  # CYW43 PM_NONE
+            except Exception:
+                pass
+
+        backoff = constants.WIFI_BACKOFF_MS
+        while True:
+            if self.wlan.isconnected():
+                if not self.connected:
+                    self._on_connected()
+                    self._connect_attempts = 0
+                await asyncio.sleep_ms(constants.WIFI_POLL_MS * 4)
+                continue
+
+            if self.connected:
+                self.connected = False
+                # Note: no special-casing needed here. No frames arrive
+                # during an outage, so the watchdog is already zeroing
+                # outputs by the time this line runs.
+                self._log("WARN", "wifi lost")
+
+            ok = await self._connect_once()
+            if ok:
+                self._on_connected()
+                self._connect_attempts = 0
+            else:
+                idx = min(self._connect_attempts, len(backoff) - 1)
+                delay = backoff[idx]
+                self._connect_attempts += 1
+                self._log("INFO", "wifi retry in %dms" % delay)
+                await asyncio.sleep_ms(delay)
+
+    # --------------------------------------------------------- receive
+    async def task_receive(self):
+        """Drain the control socket. Never blocks the loop."""
+        while True:
+            if self.sock is None:
+                await asyncio.sleep_ms(50)
+                continue
+            drained = 0
+            while drained < 16:  # bound the drain so one burst can't starve the loop
+                try:
+                    data, addr = self.sock.recvfrom(512)
+                except OSError:
+                    break          # EAGAIN: nothing queued
+                except Exception:
+                    break
+                if not data:
+                    break
+                drained += 1
+                t = now_ms()
+                for msg in protocol.decode(data):
+                    ctl = protocol.validate_control(msg)
+                    if ctl is None:
+                        self.state.frames_invalid += 1
+                        continue
+                    # The PC's telemetry address is learned from the source
+                    # of its control frames - no PC-side beacon needed.
+                    self.state.apply(ctl, t, (addr[0], constants.TELEMETRY_PORT))
+            await asyncio.sleep_ms(constants.RX_POLL_MS)
+
+    # ------------------------------------------------------------ send
+    def _sendto(self, msg, addr):
+        if self.sock is None or addr is None:
+            return False
+        try:
+            self.sock.sendto(protocol.encode(msg), addr)
+            return True
+        except Exception:
+            self.tx_errors += 1
+            return False
+
+    def send_to_pc(self, msg):
+        return self._sendto(msg, self.state.pc_addr)
+
+    async def task_beacon(self):
+        """Broadcast presence so the PC never needs a hardcoded IP."""
+        while True:
+            if self.connected and self.broadcast_ip:
+                self.beacon_seq += 1
+                msg = protocol.make_beacon(self.ip, now_ms(), self.beacon_seq)
+                self._sendto(msg, (self.broadcast_ip, constants.DISCOVERY_PORT))
+            await asyncio.sleep_ms(constants.BEACON_PERIOD_MS)
+
+    # ----------------------------------------------------------- status
+    def rssi(self):
+        try:
+            return self.wlan.status("rssi")
+        except Exception:
+            return None

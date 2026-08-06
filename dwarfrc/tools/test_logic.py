@@ -1,0 +1,217 @@
+"""Host-side test of the hardware-independent Pico logic + PC shaping."""
+import sys, os, types, json
+
+ROOT = "/mnt/user-data/outputs/dwarfrc"
+sys.path.insert(0, os.path.join(ROOT, "pico"))
+
+# --- stub the MicroPython-only bits so CPython can import the modules ---
+sys.modules['network'] = types.ModuleType('network')
+sys.modules['machine'] = types.ModuleType('machine')
+sys.modules['socket'] = __import__('socket')
+
+# --- MicroPython time shims so clock.py imports under CPython ---
+import time as _t
+if not hasattr(_t, "ticks_ms"):
+    _t.ticks_ms = lambda: int(_t.monotonic() * 1000) & 0x3FFFFFFF
+    _t.ticks_diff = lambda a, b: ((a - b + 0x20000000) & 0x3FFFFFFF) - 0x20000000
+
+import constants, clock
+from comms import protocol
+from control_state import ControlState
+from comms.watchdog import LinkWatchdog
+from command_based.scheduler import Scheduler
+from command_based.command import (Command, InstantCommand, RunCommand,
+                                   SequentialCommandGroup, ParallelCommandGroup)
+from command_based.subsystem import Subsystem
+from hal.motor import Motor, NullMotor
+from robot_container import RobotContainer
+
+fails = []
+def check(label, cond):
+    print(("  PASS  " if cond else "  FAIL  ") + label)
+    if not cond: fails.append(label)
+
+print("\n== PWM conflict detection ==")
+conflicts = constants.check_pwm_conflicts()
+for c in conflicts: print("   ->", c)
+check("detects the GP2/GP18 slice collision", len(conflicts) == 1)
+check("pwm_slice(2) == pwm_slice(18)", constants.pwm_slice(2) == constants.pwm_slice(18) == (1,'A'))
+check("proposed fix GP5 is clean", constants.pwm_slice(5) not in
+      [constants.pwm_slice(g) for g in (13,18,26)])
+
+print("\n== protocol validation ==")
+good = {"type":"control","seq":1,"enabled":True,
+        "drive":{"vx":0.5,"vy":-0.2,"omega":0.1},
+        "actions_held":["a"],"actions_pressed":[],"actions_released":[]}
+check("accepts a good frame", protocol.validate_control(good) is not None)
+check("rejects wrong type", protocol.validate_control({"type":"log","seq":1}) is None)
+check("rejects missing seq", protocol.validate_control({"type":"control"}) is None)
+check("missing enabled -> DISABLED",
+      protocol.validate_control({"type":"control","seq":1})["enabled"] is False)
+check("string enabled -> DISABLED",
+      protocol.validate_control({"type":"control","seq":1,"enabled":"true"})["enabled"] is False)
+huge = protocol.validate_control({"type":"control","seq":1,"drive":{"vx":99.0}})
+check("clamps out-of-range axis", huge["vx"] == 1.0)
+nan = protocol.validate_control({"type":"control","seq":1,"drive":{"vx":"fast"}})
+check("non-numeric axis -> 0", nan["vx"] == 0.0)
+check("survives truncated json", protocol.decode(b'{"type":"contr') == [])
+check("parses multiple lines per datagram",
+      len(protocol.decode(b'{"type":"log","a":1}\n{"type":"log","a":2}\n')) == 2)
+
+print("\n== control state ==")
+st = ControlState()
+st.apply(protocol.validate_control(dict(good, seq=10)), 1000, ("1.2.3.4",5801))
+check("accepts first frame", st.seq == 10 and st.frames_rx == 1)
+st.apply(protocol.validate_control(dict(good, seq=9)), 1010, ("1.2.3.4",5801))
+check("drops reordered older frame", st.seq == 10 and st.frames_stale_dropped == 1)
+st.apply(protocol.validate_control(dict(good, seq=11)), 1020, ("1.2.3.4",5801))
+check("accepts newer frame", st.seq == 11)
+st.apply(protocol.validate_control(dict(good, seq=1)), 1030, ("1.2.3.4",5801))
+check("low seq soon after a good frame is still treated as reordering", st.seq == 11)
+st.apply(protocol.validate_control(dict(good, seq=1)), 2000, ("1.2.3.4",5801))
+check("low seq after a >watchdog gap resyncs (PC app restarted)", st.seq == 1)
+st.zero_inputs()
+check("zero_inputs clears sticks and edges",
+      st.vx == 0 and st.actions_held == () and st.take_edges() == ([],[]))
+
+print("\n== watchdog ==")
+wd = LinkWatchdog(250)
+fresh = ControlState()
+check("trips before any frame ever arrives", wd.is_stale(fresh, 0))
+fresh.apply(protocol.validate_control(good), 1000, None)
+check("clear at 100ms age", not wd.is_stale(fresh, 1100))
+check("clear at 249ms age", not wd.is_stale(fresh, 1249))
+check("trips at 251ms age", wd.is_stale(fresh, 1251))
+_, changed = wd.update(fresh, 1100); wd.update(fresh, 1120)
+tripped, changed2 = wd.update(fresh, 1400)
+check("reports the trip edge exactly once", tripped and changed2)
+_, changed3 = wd.update(fresh, 1500)
+check("does not re-report while still tripped", not changed3)
+
+print("\n== motors + failsafe ==")
+Motor._registry = []
+m1, m2 = NullMotor("front_left"), NullMotor("back_right")
+m1.set(0.8); m2.set(-0.4)
+check("motors hold demand", m1.get() == 0.8)
+Motor.stop_all()
+check("stop_all zeroes every registered motor", m1.get() == 0.0 and m2.get() == 0.0)
+m1.set(5.0); check("clamps above 1.0", m1.get() == 1.0)
+m1.set(float('nan')); check("NaN -> 0", m1.get() == 0.0)
+m1.set("banana"); check("garbage -> 0", m1.get() == 0.0)
+
+print("\n== scheduler ==")
+class FakeSub(Subsystem):
+    def __init__(s, n): Subsystem.__init__(s, n); s.stops = 0; s.ticks = 0
+    def periodic(s): s.ticks += 1
+    def stop(s): s.stops += 1
+
+sched = Scheduler()
+arm = sched.register_subsystem(FakeSub("arm"))
+elev = sched.register_subsystem(FakeSub("elevator"))
+log = []
+c1 = RunCommand(lambda: log.append("c1"), (arm,), name="C1")
+c2 = RunCommand(lambda: log.append("c2"), (arm,), name="C2")
+
+check("refuses to schedule while disabled", sched.schedule(c1) is False)
+sched.set_enabled(True)
+check("schedules when enabled", sched.schedule(c1) is True)
+sched.run()
+check("runs the command", log == ["c1"])
+sched.schedule(c2)
+check("second command displaces the first (same requirement)",
+      sched.is_scheduled(c2) and not sched.is_scheduled(c1))
+sched.run()
+check("only the winner executes", log == ["c1","c2"])
+check("periodic runs for all subsystems", arm.ticks == 2 and elev.ticks == 2)
+sched.set_enabled(False)
+check("disabling cancels running commands", not sched.is_scheduled(c2))
+sched.run(); log_len = len(log); sched.run()
+check("no commands execute while disabled", len(log) == log_len)
+check("periodic still runs while disabled", arm.ticks == 4)
+sched.stop_all_subsystems()
+check("stop_all_subsystems hits every subsystem", arm.stops == 1 and elev.stops == 1)
+
+print("\n== command groups ==")
+order = []
+seq_cmd = SequentialCommandGroup(
+    InstantCommand(lambda: order.append("first")),
+    InstantCommand(lambda: order.append("second")), name="Seq")
+sched.set_enabled(True); sched.schedule(seq_cmd)
+for _ in range(4): sched.run()
+check("sequential group runs in order", order == ["first","second"])
+check("sequential group finishes", not sched.is_scheduled(seq_cmd))
+
+par = []
+par_cmd = ParallelCommandGroup(
+    RunCommand(lambda: par.append("arm"), (arm,)),
+    RunCommand(lambda: par.append("elev"), (elev,)), name="Par")
+sched.schedule(par_cmd); sched.run()
+check("parallel group runs members together", set(par) == {"arm","elev"})
+check("parallel group unions requirements",
+      set(par_cmd.getRequirements()) == {arm, elev})
+try:
+    ParallelCommandGroup(RunCommand(lambda: None,(arm,)), RunCommand(lambda: None,(arm,)))
+    check("rejects parallel members sharing a subsystem", False)
+except ValueError:
+    check("rejects parallel members sharing a subsystem", True)
+
+print("\n== robot container bindings ==")
+sched2 = Scheduler()
+st2 = ControlState()
+rc = RobotContainer(sched2, st2)
+sub = sched2.register_subsystem(FakeSub("intake"))
+hits = []
+rc.bind_toggle("intake_toggle", RunCommand(lambda: hits.append(1), (sub,), name="Intake"))
+sched2.set_enabled(True)
+st2.apply(protocol.validate_control(
+    {"type":"control","seq":1,"enabled":True,"actions_pressed":["intake_toggle"],
+     "actions_held":["intake_toggle"]}), 0, None)
+rc.poll(True); sched2.run()
+check("toggle press starts the command", len(hits) == 1)
+st2.apply(protocol.validate_control(
+    {"type":"control","seq":2,"enabled":True,"actions_pressed":["intake_toggle"]}), 0, None)
+rc.poll(True); sched2.run()
+check("second press stops it", len(hits) == 1)
+st2.apply(protocol.validate_control(
+    {"type":"control","seq":3,"enabled":True,"actions_pressed":["nonexistent"]}), 0, None)
+rc.poll(True)
+check("unbound action counted, not crashed", rc.unbound_actions.get("nonexistent") == 1)
+st2.apply(protocol.validate_control(
+    {"type":"control","seq":4,"enabled":False,"actions_pressed":["intake_toggle"]}), 0, None)
+rc.poll(False)
+check("edges pressed while disabled do not fire later", len(hits) == 1)
+
+print("\n== PC-side shaping ==")
+sys.path.insert(0, os.path.join(ROOT, "pc"))
+from input.bindings import Bindings, _deadband
+class Snap:
+    def __init__(s, axes, buttons): s.axes, s.buttons = axes, buttons
+b = Bindings(os.path.join(ROOT, "pc/input/bindings.json"))
+check("loads bindings.json", b.error is None)
+s = Snap({"left_y":-1.0,"left_x":0.0,"right_x":0.0}, {})
+vx, vy, om = b.drive_from(s)
+check("full forward stick -> vx +1.0", abs(vx - 1.0) < 1e-6)
+s = Snap({"left_y":0.05,"left_x":0.05,"right_x":0.05}, {})
+check("deadband kills small noise", b.drive_from(s) == (0.0, 0.0, 0.0))
+check("deadband edge is continuous", abs(_deadband(0.0801, 0.08)) < 0.002)
+s = Snap({"left_y":-0.5,"left_x":0,"right_x":0}, {})
+expected = ((0.5 - 0.08) / 0.92) ** 2   # deadband rescale, then square
+check("square curve applied after deadband rescale",
+      abs(b.drive_from(s)[0] - expected) < 1e-6)
+s = Snap({}, {"cross": True})
+held, pressed, released = b.actions_from(s)
+check("button -> logical action", held == ["demo_action"] and pressed == ["demo_action"])
+held, pressed, released = b.actions_from(s)
+check("held does not re-fire press edge", held == ["demo_action"] and pressed == [])
+held, pressed, released = b.actions_from(Snap({}, {"cross": False}))
+check("release edge emitted once", released == ["demo_action"] and held == [])
+
+import protocol as pc_protocol
+msg = pc_protocol.make_control(1, True, 0.5, 0, 0, ["a"], ["a"], [])
+rt = protocol.validate_control(pc_protocol.decode(pc_protocol.encode(msg))[0])
+check("PC frame round-trips through Pico validator", rt is not None and rt["vx"] == 0.5)
+
+print("\n" + "="*54)
+print("FAILURES: %d" % len(fails))
+for f in fails: print("  -", f)
+sys.exit(1 if fails else 0)

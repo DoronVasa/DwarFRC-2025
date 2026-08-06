@@ -1,0 +1,216 @@
+"""
+DwarFRC firmware entry point.
+
+Boot order matters: motors are constructed stopped, the failsafe is armed
+before any network task starts, and the control loop treats "have not
+heard from the PC yet" identically to "PC went away". There is no window
+in which a stale or absent link leaves outputs live.
+
+Tasks:
+  task_wifi       connect + supervise, backoff retry, forever
+  task_receive    drain UDP, update ControlState only
+  task_beacon     1Hz discovery broadcast
+  task_telemetry  10Hz snapshot
+  task_logs       drain the log queue, rate-limited
+  control_loop    50Hz: failsafe -> scheduler -> hardware WDT feed
+"""
+
+try:
+    import asyncio
+except ImportError:
+    import uasyncio as asyncio
+
+import gc
+import machine
+import sys
+
+import constants
+from clock import now_ms
+from comms.link import Link
+from comms.watchdog import LinkWatchdog
+from command_based import scheduler as scheduler_module
+from control_state import ControlState
+from hal.motor import Motor
+from robot_container import RobotContainer
+from telemetry import Telemetry
+
+
+class Robot:
+    def __init__(self):
+        self.state = ControlState()
+        self.telemetry = Telemetry()
+        self.link = Link(self.state, self.telemetry)
+        self.telemetry.attach(self.link)
+        self.watchdog = LinkWatchdog()
+        self.scheduler = scheduler_module.get_instance()
+        self.container = RobotContainer(self.scheduler, self.state)
+
+        self.wdt = None
+        self.enabled = False          # effective state, after failsafe
+        self.failsafe = True          # starts true: nothing heard yet
+        self.loop_hz = 0.0
+        self._loop_count = 0
+        self._loop_window_start = now_ms()
+        self._loop_overruns = 0
+
+        self._register_telemetry()
+
+    # ------------------------------------------------------------- setup
+    def _register_telemetry(self):
+        t = self.telemetry
+        t.add_state_provider(lambda: {
+            "enabled": self.enabled,
+            "failsafe": self.failsafe,
+            "link_ok": not self.watchdog.tripped,
+            "wifi": self.link.connected,
+            "wifi_rssi": self.link.rssi(),
+        })
+        t.add_provider(lambda: {
+            "loop_hz": round(self.loop_hz, 1),
+            "loop_overruns": self._loop_overruns,
+            "ctl_seq": self.state.seq,
+            "ctl_age_ms": self.state.age_ms(now_ms()),
+            "drive": {
+                "vx": round(self.state.vx, 3),
+                "vy": round(self.state.vy, 3),
+                "omega": round(self.state.omega, 3),
+            },
+            "outputs": Motor.outputs(),
+            "rx": {
+                "ok": self.state.frames_rx,
+                "invalid": self.state.frames_invalid,
+                "stale": self.state.frames_stale_dropped,
+                "tx_err": self.link.tx_errors,
+            },
+            "battery_v": self.read_battery(),
+            "heading_deg": None,      # Phase 2: MAG3110
+            "wdt_trips": self.watchdog.trip_count,
+        })
+        t.add_provider(self.container.telemetry)
+        t.add_provider(self.scheduler.telemetry)
+
+    def read_battery(self):
+        # No divider wired yet - see constants.BATTERY_ADC_PIN.
+        return None
+
+    def setup(self):
+        gc.collect()
+        self.telemetry.log("INFO", "boot: %s proto=%d" % (
+            constants.DEVICE_ID, constants.PROTOCOL_VERSION))
+
+        for warning in constants.check_pwm_conflicts():
+            self.telemetry.log("WARN", warning)
+
+        # Placeholder outputs so the failsafe and telemetry paths are
+        # observable before a real driver exists. Replace with TB6612Motor
+        # instances in Phase 2 - no other code needs to change.
+        from hal.motor import NullMotor
+        for name in constants.MOTORS:
+            NullMotor(name, constants.MOTOR_INVERTED.get(name, False))
+        Motor.stop_all()
+
+        # Subsystems get registered here in Phase 2. None exist yet, so
+        # the scheduler's subsystem list is legitimately empty.
+
+        if constants.HW_WDT_ENABLED:
+            self.wdt = machine.WDT(timeout=constants.HW_WDT_TIMEOUT_MS)
+            self.telemetry.log("INFO", "hw wdt armed %dms" % constants.HW_WDT_TIMEOUT_MS)
+
+    # ------------------------------------------------------- safety path
+    def enforce_safe_state(self):
+        """Actively make everything inert. Called every tick while
+        disabled or failsafed - not once on the transition."""
+        Motor.stop_all()
+        self.scheduler.stop_all_subsystems()
+
+    def control_tick(self):
+        t = now_ms()
+
+        stale, changed = self.watchdog.update(self.state, t)
+        if changed:
+            if stale:
+                self.telemetry.log("WARN", "link stale (%dms) - failsafe, motors zeroed"
+                                   % self.watchdog.timeout_ms)
+                self.state.zero_inputs()
+            else:
+                self.telemetry.log("INFO", "link acquired seq=%d" % self.state.seq)
+        self.failsafe = stale
+
+        # A stale link overrides whatever enabled value was last received.
+        want_enabled = self.state.enabled and not stale
+        if want_enabled != self.enabled:
+            self.enabled = want_enabled
+            self.telemetry.log("INFO", "state -> %s" %
+                               ("ENABLED" if want_enabled else "DISABLED"))
+            if not want_enabled:
+                self.state.zero_inputs()
+        self.scheduler.set_enabled(self.enabled)
+
+        self.container.poll(self.enabled)
+
+        # Order is load-bearing: zero first, then run commands. When
+        # disabled, commands do not run at all and the zeroing above is
+        # the last word on every output.
+        if not self.enabled:
+            self.enforce_safe_state()
+
+        self.scheduler.run()
+
+        self._loop_count += 1
+        window = t - self._loop_window_start
+        if window >= 1000:
+            self.loop_hz = self._loop_count * 1000.0 / window
+            self._loop_count = 0
+            self._loop_window_start = t
+
+    async def task_control(self):
+        period = constants.CONTROL_LOOP_PERIOD_MS
+        next_tick = now_ms()
+        while True:
+            try:
+                self.control_tick()
+            except Exception as e:
+                # A crashing tick must not stop the loop, because stopping
+                # the loop stops the WDT feed and stops the zeroing.
+                self.enforce_safe_state()
+                self.telemetry.log("ERROR", "control tick: %r" % e)
+                sys.print_exception(e)
+
+            if self.wdt:
+                self.wdt.feed()
+
+            next_tick += period
+            sleep = next_tick - now_ms()
+            if sleep < 0:
+                self._loop_overruns += 1
+                next_tick = now_ms()   # resync rather than spiral
+                sleep = 0
+            await asyncio.sleep_ms(sleep)
+
+    async def run(self):
+        self.setup()
+        await asyncio.gather(
+            self.task_control(),
+            self.link.task_wifi(),
+            self.link.task_receive(),
+            self.link.task_beacon(),
+            self.telemetry.task_telemetry(),
+            self.telemetry.task_logs(),
+        )
+
+
+def main():
+    robot = Robot()
+    try:
+        asyncio.run(robot.run())
+    except KeyboardInterrupt:
+        Motor.stop_all()
+        print("stopped by user; motors zeroed")
+    except Exception as e:
+        Motor.stop_all()
+        sys.print_exception(e)
+        raise
+
+
+if __name__ == "__main__":
+    main()

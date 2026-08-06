@@ -1,0 +1,384 @@
+# Architecture
+
+Status: **reviewed and accepted (2026-08); Phase 1 implemented**. The
+design below was confirmed by the human before implementation. Deviations
+and additions made during implementation are recorded in §10 rather than
+left to drift — see `ROADMAP.md` for what's built vs. planned.
+
+## 1. System overview
+
+Two independent processes talking over UDP across a phone hotspot:
+
+- **PC driver station** (PySide6 app): reads the DualSense controller,
+  applies the ENABLED/DISABLED gate, sends control frames, receives and
+  displays telemetry/logs.
+- **Pico 2 W firmware** (MicroPython): receives control frames, runs a
+  watchdog that zeroes motors on stale/missing input, and hosts a
+  command/subsystem scheduler that future mechanism code plugs into.
+
+Both sides run their own independent send/receive loops — there is no
+request/response handshake for the real-time channel. This mirrors how
+the real FRC Driver Station/robot link behaves and keeps both sides
+simple: a dropped packet just means the next one arrives ~20ms later,
+not a broken exchange.
+
+## 2. Transport: UDP, not TCP or WebSockets
+
+**Decision: UDP**, one socket per side, for both control and telemetry.
+
+Reasoning:
+- This is a real-time control link, not a file transfer. A stale packet
+  is worse than a missing one — TCP's retransmission/head-of-line
+  blocking means a single lost packet on a spotty hotspot delays every
+  packet behind it, which is exactly wrong for a drivebase control loop.
+  UDP just drops it and the next frame (sent ~20ms later) supersedes it.
+- Both sides already need app-level staleness detection (the watchdog),
+  which UDP's lack of delivery guarantees makes natural rather than
+  redundant with a transport-level guarantee.
+- WebSockets add HTTP handshake/framing overhead on top of TCP with none
+  of TCP's benefits solved and none of UDP's simplicity — no upside here
+  since neither side is a browser.
+- MicroPython's `socket` module supports UDP natively with low overhead,
+  which matters on a microcontroller.
+
+Trade-off accepted: no delivery guarantee, no ordering guarantee. The
+protocol compensates with sequence numbers (for detecting reordering/
+duplication, mostly for diagnostics) and a monotonic timestamp (for
+staleness, which is the safety-critical part).
+
+## 3. Addressing: discovery beacon, not a hardcoded IP
+
+A phone hotspot's DHCP server can hand out a different IP to the Pico on
+each reconnect (e.g. after a Pico reboot). Hardcoding an IP in
+`constants.py` would silently break the link on any such reassignment.
+
+Instead: the Pico periodically broadcasts a small UDP beacon
+(`{"type":"beacon","device":"dwarfrc-pico","ip":"...","ts_ms":...}`) to
+the subnet broadcast address on a fixed, well-known port, roughly once
+per second. The PC app listens for beacons on that port at all times; the
+first beacon (or any beacon whose IP differs from the currently tracked
+one) sets/updates the target IP for the control socket. This removes the
+need to ever manually enter an IP, and self-heals after a Pico reboot or
+hotspot DHCP change.
+
+Ports, as implemented (5800-5810 is the FRC team-use block, borrowed for
+familiarity):
+
+| Port | Bound by | Carries |
+|---|---|---|
+| 5800 | Pico | `control` (PC -> Pico) |
+| 5801 | PC | `telemetry`, `log` (Pico -> PC) |
+| 5802 | PC | `beacon` (Pico -> subnet broadcast) |
+
+The Pico does not need a discovery mechanism of its own: it learns the
+PC's address from the source address of the control frames it receives,
+and sends telemetry back to that address on port 5801.
+
+**Known failure mode.** Some phone hotspots, and any AP with client
+isolation enabled, drop subnet broadcast traffic between clients. Where
+that happens the beacon never arrives and discovery silently does
+nothing. The PC's connection panel therefore carries a manual IP override
+as an escape hatch (see §10).
+
+## 4. PC app structure
+
+Recommended library: **PySide6** (Qt for Python) for the UI, with
+**pyqtgraph** for live telemetry plots.
+
+Why PySide6 over alternatives:
+- Native, reliable "always-on-top" window flag
+  (`Qt.WindowStaysOnTopHint`) across platforms — this is a hard
+  requirement (driver station should stay visible/on top), and it is a
+  one-line flag in Qt rather than a workaround.
+- Qt's docking/layout system suits a panel that will grow (enable
+  toggle, connection status, graphs, log scrollback, and later a button-
+  mapping editor) without becoming a pile of ad hoc widgets.
+- PySide6 is LGPL (the official Qt Company binding) — no licensing
+  friction for a personal project, unlike PyQt6's GPL/commercial dual
+  license.
+- `pyqtgraph` is built for exactly this: high-refresh-rate scrolling
+  line plots (battery voltage, heading, loop time) that stay smooth at
+  the telemetry rate, without the per-frame redraw cost of matplotlib.
+
+Alternative considered: Dear PyGui (immediate-mode, GPU-accelerated,
+simpler mental model, has its own built-in plotting). It's a reasonable
+choice and would work — recommending PySide6 instead because the docking/
+window-management maturity and Qt's native always-on-top support are a
+better fit for a small always-visible control panel that will accumulate
+more panels over time.
+
+Networking on the PC side: use Qt's own `QUdpSocket` (signal-based,
+`readyRead`) plus a `QTimer` for the fixed-rate outgoing control frame,
+rather than bridging `asyncio` into the Qt event loop. One event loop,
+fewer moving parts.
+
+Controller input: **pygame** (`pygame.joystick`). SDL2's game controller
+database recognizes the DualSense as a standard gamepad and exposes
+sticks/triggers/buttons/d-pad — enough for drivebase axes and button-
+mapped actions. `pydualsense` (a dedicated DualSense HID library) is a
+reasonable future add-on if the project later wants the lightbar (e.g.
+red/green to mirror ENABLED/DISABLED — a nice touch), rumble, or adaptive
+triggers; not needed for this pass, and adding it later doesn't require
+touching the pygame-based input path.
+
+Planned PC-side layout (not yet created):
+```
+pc/
+  app.py                  # main window, always-on-top, assembles panels
+  ui/
+    enable_toggle.py
+    connection_status.py
+    telemetry_view.py     # pyqtgraph plots + enum/bool indicators
+    log_view.py           # scrollback, capped buffer
+  input/
+    controller.py         # pygame joystick reading
+    bindings.py           # loads/saves physical->logical button map
+    bindings.json          # user-editable config, not code
+  network/
+    link.py               # QUdpSocket control send / telemetry recv
+    discovery.py           # beacon listener, tracks current Pico IP
+  protocol.py              # shared message encode/decode (mirrors Pico's)
+```
+
+## 5. Button mapping: where the split lives
+
+Two requirements pull in different directions: the PC app should let you
+remap *physical* buttons without touching code, and the Pico should host
+an FRC-style command/subsystem framework where commands are bound to
+*logical* actions (matching the model already familiar from FRC).
+
+Resolution: split it at that boundary.
+- **PC side** owns a physical→logical config (e.g. `bindings.json`
+  mapping `"button_a" -> "intake_toggle"`), editable without code
+  changes. Each frame, the PC sends the drive axes plus the current set
+  of active logical action names (and press/release edges for one-shot
+  actions) — never raw button indices.
+- **Pico side** owns logical→command binding (the `RobotContainer`-
+  equivalent), where a future `"intake_toggle"` action gets bound to an
+  actual `Command` instance in the scheduler.
+
+This means remapping which physical button does what never requires
+touching Pico firmware, while the command-based framework on the Pico
+still binds against meaningful names, matching the FRC mental model.
+
+## 6. Pico firmware structure
+
+**Decision: MicroPython**, not CircuitPython.
+
+Reasoning:
+- Pico 2 W / RP2350 support is first-class and mature in MicroPython;
+  CircuitPython's RP2350 support has historically lagged behind.
+- `uasyncio` gives the concurrency this project actually needs: WiFi
+  reconnect, UDP receive, the watchdog timer, telemetry send, and the
+  future command scheduler all run as cooperative tasks in one loop.
+- `machine.WDT` (hardware watchdog) is available as a second, independent
+  layer under the application-level watchdog — if the firmware hangs
+  outright, the hardware WDT resets the board, which leaves motors
+  unpowered (they default off at boot) rather than stuck at their last
+  commanded value.
+- Direct `machine.PWM`/`Pin` access is what a dozen-plus-motor project
+  needs; MicroPython's lower-level hardware API is a better fit here than
+  CircuitPython's higher-level, more device-specific driver ecosystem.
+
+Planned Pico-side layout (infrastructure only — no concrete motor or
+mechanism code yet):
+```
+pico/
+  main.py                  # boot: start wifi, then all asyncio tasks
+  constants.py              # single source of truth: pins, IDs, gains, timeouts
+  comms/
+    link.py                 # UDP socket, beacon broadcast, wifi reconnect
+    protocol.py              # message encode/decode (mirrors PC's)
+    watchdog.py               # PC-link staleness -> force-zero outputs
+  command_based/
+    command.py                # Command base class (initialize/execute/isFinished/end)
+    subsystem.py                # Subsystem base class (periodic() hook)
+    scheduler.py                 # cooperative scheduler tied to the main loop tick
+  hal/
+    motor.py                     # Motor interface/ABC only — no concrete driver yet
+  telemetry.py                    # log/telemetry streaming helpers
+  clock.py                         # wrap-safe monotonic ms since boot
+  control_state.py                  # the shared state object comms writes to
+  robot_container.py                 # logical action -> command bindings
+  secrets.example.py                  # wifi credentials template
+```
+
+Key separation (explicitly requested): communication/command-receiving
+code never calls into mechanism execution directly. `comms/link.py`
+only ever updates a shared, current-command state object; the scheduler
+loop reads that state each tick. This means future robot code (a
+drivebase subsystem, an arm, etc.) is added entirely inside
+`command_based/` and `hal/` without touching the networking layer.
+
+The `Motor` base class is an interface only this pass (e.g. `set_speed`,
+`stop`, identity) — no `TB6612Motor` concrete implementation yet, per the
+scope for this pass.
+
+## 7. Failsafe / watchdog behavior (precise)
+
+- The Pico tracks `last_rx_ms` (monotonic ms since boot) on every valid
+  control frame received.
+- Every control-loop tick (~50Hz / 20ms), if
+  `now_ms - last_rx_ms > WATCHDOG_TIMEOUT_MS` (proposed **250ms** — about
+  12 missed frames at 50Hz, generous margin for hotspot jitter), the
+  firmware force-sets all motor outputs to zero and marks internal state
+  `DISABLED_FAILSAFE`, regardless of the last received `enabled` value.
+- Independent of timeout: whenever the most recently received `enabled`
+  flag is `false`, outputs are zeroed every tick — not just left at their
+  last value. This satisfies "actively zeroed, not just not updated"
+  even when packets are still arriving normally.
+- `machine.WDT` is fed once per healthy main-loop iteration only, with a
+  hardware timeout longer than the software one (proposed **1500ms**) —
+  it exists purely to recover from an outright firmware hang, not as the
+  primary safety mechanism.
+- WiFi reconnect: on disconnect, retry with backoff (1s, 2s, 5s, capped
+  at 10s), indefinitely, as an independent task. The motor watchdog keeps
+  zeroing throughout, since no control frames arrive during a WiFi outage
+  anyway — the two mechanisms compose correctly without special-casing.
+- PC-side "connection" is a UI concept, not a safety one (the PC never
+  drives motors directly): mark the connection indicator "lost" if no
+  telemetry has arrived for **1000ms**, and keep listening for beacons
+  regardless of that state so it can silently recover.
+
+## 8. Telemetry & logging schema
+
+Two message kinds, sent independently so log volume never affects
+telemetry rate:
+
+**Telemetry** (fixed-rate snapshot, **10Hz**). The schema grew during
+implementation: the fields below are what a snapshot actually carries.
+Providers are registered at boot (`Telemetry.add_provider`), so a future
+subsystem adds its own keys without this file's structure changing.
+```json
+{
+  "type": "telemetry",
+  "seq": 1234,
+  "t_ms": 58213,
+  "state": {"enabled": false, "failsafe": true, "link_ok": true,
+            "wifi": true, "wifi_rssi": -52},
+  "battery_v": null,
+  "heading_deg": null,
+  "loop_hz": 49.8,
+  "loop_overruns": 0,
+  "free_mem": 102344,
+  "ctl_seq": 5821,
+  "ctl_age_ms": 18,
+  "drive": {"vx": 0.0, "vy": 0.0, "omega": 0.0},
+  "outputs": {"front_left": 0.0, "back_left": 0.0,
+              "front_right": 0.0, "back_right": 0.0},
+  "rx": {"ok": 12043, "invalid": 0, "stale": 3, "tx_err": 0},
+  "wdt_trips": 1,
+  "commands_running": [],
+  "subsystems": 0,
+  "actions_held": [],
+  "actions_unbound": {}
+}
+```
+`battery_v` and `heading_deg` are `null` until the hardware exists: no
+divider is wired to an ADC pin, and the MAG3110 read loop is Phase 2.
+They are present-but-null rather than absent so the PC's plots have a
+stable schema to bind to.
+
+**Log** (event-driven, sent as they occur, rate-limited to ~50/s with
+drop-oldest on overflow so a burst can't starve telemetry):
+```json
+{"type": "log", "t_ms": 58201, "level": "INFO", "msg": "wifi reconnected"}
+```
+
+`t_ms` is milliseconds since Pico power-on (not wall clock) throughout,
+per the requirement that everything be relative to Pico boot time — the
+PC app is responsible for any wall-clock correlation it wants to do.
+
+**Control** (fixed-rate, proposed **50Hz**, PC→Pico):
+```json
+{
+  "type": "control",
+  "seq": 5821,
+  "pc_t_ms": 91820,
+  "enabled": true,
+  "drive": {"vx": 0.4, "vy": -0.1, "omega": 0.0},
+  "actions_held": ["intake_toggle"],
+  "actions_pressed": [],
+  "actions_released": []
+}
+```
+
+Format: newline-delimited JSON for all three message kinds. At 50Hz of a
+small dict, JSON encode/decode is trivial for the RP2350 (dual Cortex-M33
+@ 150MHz) and the human-readability is worth it for debugging over a
+flaky hotspot link — this can be swapped for a packed binary
+(`ustruct`) format later if profiling ever shows it's actually a
+bottleneck, without changing anything above this layer.
+
+## 9. Open items before implementation
+
+- ~~Confirm the Right TB6612FNG PWM A wiring.~~ **Resolved 2026-08**: the
+  physical-pin-3 entry was a documentation error. PWM A is physical pin 4
+  (GP2), IN A2 is pin 5 (GP3), IN A1 is pin 6 (GP4). See §11 for the new
+  problem this surfaced.
+- ~~Confirm both TB6612's STBY pins are tied high.~~ **Resolved 2026-08**:
+  both are tied to VCC. There is no software standby control, so
+  `Motor.stop()` must mean "drive both IN pins to the same level", not
+  "assert standby".
+- Decide the exact `bindings.json` schema once real mechanism actions
+  exist. Partially settled: the file's *shape* is now fixed (drive-axis
+  mapping, deadband, curve, physical->logical action map), but the set of
+  logical action names is still empty pending real mechanisms.
+
+## 10. Deviations and additions made during implementation
+
+Recorded here rather than left to drift from the code.
+
+- **Three modules added to the Pico side** beyond the planned layout,
+  each a piece of glue the plan implied but did not name:
+  `clock.py` (wrap-safe monotonic ms — `time.ticks_ms()` wraps and cannot
+  go on the wire directly), `control_state.py` (the shared state object
+  §6 describes but did not locate), and `robot_container.py` (the
+  logical->command binding surface §5 requires).
+- **`NullMotor`** exists in `hal/motor.py`. It is a no-op test double,
+  not a hardware driver: it makes the failsafe and telemetry paths
+  observable during Phase 1 while honouring "no concrete motor driver".
+- **Manual IP override** added to the PC's connection panel, because the
+  discovery beacon depends on hotspot broadcast forwarding that not every
+  phone provides (§3).
+- **Edge detection moved entirely to the PC.** `bindings.py` computes
+  pressed/released and ships them as name lists. The Pico never reasons
+  about button state, and a dropped packet costs at most one frame of
+  edges.
+- **Sequence-restart handling.** A restarted PC app sends a low sequence
+  number that is indistinguishable from a reordered packet. The Pico
+  breaks the tie on time, not magnitude: a low sequence arriving after
+  more than `WATCHDOG_TIMEOUT_MS` of silence is a new session and
+  resyncs; within that window it is stale and is dropped.
+- **Enabling has preconditions on the PC side.** The toggle refuses to
+  arm without both a live telemetry link and a detected controller, and
+  force-disables on link loss, controller disconnect, robot address
+  change, and app close. This is a UI-level convenience, not a safety
+  mechanism — the Pico's watchdog remains the only thing that actually
+  makes the robot safe.
+
+## 11. New open item — PWM slice collision (blocking for Phase 2)
+
+Resolving the PWM A question created a new one. On RP2350A (Pico 2 W,
+GPIO0-29) the PWM block maps GPIOs to slices as
+`slice = (gpio // 2) % 8, channel = gpio % 2` — the same wraparound
+pattern as RP2040. Two GPIOs sixteen apart therefore land on the same
+slice *and* the same channel, sharing one compare register.
+
+`GP2` (Right PWM A, the newly corrected pin) and `GP18` (Left PWM A) are
+both **slice 1, channel A**. They cannot hold different duty cycles, so
+back-right and front-left would be locked to the same speed — which
+defeats mecanum entirely.
+
+Nothing in Phase 1 depends on this (no concrete motor driver exists), and
+`constants.check_pwm_conflicts()` logs a WARN at every boot until it is
+resolved. Recommended fix: move Right PWM A from **GP2 to GP5** (physical
+pin 7, slice 2 channel B), which keeps the right driver's signals in one
+contiguous physical block (pins 4-7) and leaves every PWM pin on a
+distinct slice.
+
+Note for whoever wires this: GP26 (Left PWM B) and GP27 are slice 5
+channels A and B. Sharing a slice across *different* channels is fine —
+duty cycles stay independent, only the frequency is shared, and all four
+motors run at `PWM_FREQ_HZ` anyway. Sharing a slice *and* channel is the
+failure mode.

@@ -1,0 +1,31 @@
+signal,physical_pin,gpio,pwm_slice_channel,status,notes
+I2C0 SDA,1,GP0,,confirmed,MAG3110 SDA
+I2C0 SCL,2,GP1,,confirmed,MAG3110 SCL
+MAG3110 INT,34,GP28,,confirmed,Data-ready interrupt; unused for now
+Right TB6612FNG - PWM A,4,GP2,1A,corrected 2026-08,"Was mis-recorded as physical pin 3 (a GND pin). SLICE CONFLICT with Left PWM A (GP18) - see notes below."
+Right TB6612FNG - IN A2,5,GP3,,corrected 2026-08,Was recorded as GP2
+Right TB6612FNG - IN A1,6,GP4,,corrected 2026-08,Was recorded as GP3
+Right TB6612FNG - IN B1,15,GP11,,confirmed,
+Right TB6612FNG - IN B2,16,GP12,,confirmed,
+Right TB6612FNG - PWM B,17,GP13,6B,confirmed,
+Right TB6612FNG - STBY,36,3V3(OUT),,confirmed,Tied to VCC - chip permanently out of standby
+Left TB6612FNG - PWM A,24,GP18,1A,confirmed,"SLICE CONFLICT with Right PWM A (GP2) - see notes below."
+Left TB6612FNG - IN A2,25,GP19,,confirmed,
+Left TB6612FNG - IN A1,26,GP20,,confirmed,
+Left TB6612FNG - IN B1,27,GP21,,confirmed,
+Left TB6612FNG - IN B2,29,GP22,,confirmed,
+Left TB6612FNG - PWM B,31,GP26,5A,confirmed,Also ADC0; ADC not needed on this pin
+Left TB6612FNG - STBY,36,3V3(OUT),,confirmed,Tied to VCC - chip permanently out of standby
+,,,,,
+# UNRESOLVED - PWM slice collision,,,,,
+"# On RP2350A (Pico 2 W, GPIO0-29) PWM slice = (gpio // 2) % 8, channel = gpio % 2.",,,,,
+"# GP2 -> slice 1 channel A. GP18 -> slice 1 channel A. Same slice AND same channel:",,,,,
+"# both pins are driven by one compare register, so back-right and front-left would be",,,,,
+"# forced to identical duty cycles. This breaks mecanum. One of the two must move.",,,,,
+"# Recommended fix: Right PWM A GP2 -> GP5 (physical pin 7, slice 2 channel B).",,,,,
+,,,,,
+# Free GPIOs after the above (slice/channel in brackets),,,,,
+"# GP5 [2B]  GP6 [3A]  GP7 [3B]  GP8 [4A]  GP9 [4B]  GP10 [5A - collides with GP26]",,,,,
+"# GP14 [7A]  GP15 [7B]  GP16 [0A]  GP17 [0B]  GP27 [5B - shares slice 5 with GP26,",,,,,
+"#            different channel, so independent duty but shared frequency: acceptable]",,,,,
+"# GP23/24/25/29 are reserved by the CYW43 radio on Pico 2 W - do not use.",,,,,

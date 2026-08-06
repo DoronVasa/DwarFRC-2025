@@ -1,0 +1,118 @@
+"""
+Live telemetry.
+
+pyqtgraph rather than matplotlib: these are scrolling plots updated at
+10Hz for hours, and matplotlib's per-frame redraw cost shows up as UI
+stutter long before the data becomes interesting.
+
+Ring buffers are fixed-length so a long session cannot grow without
+bound - a driver station that runs out of memory mid-match is worse than
+one that forgets what happened ten minutes ago.
+"""
+
+from collections import deque
+
+import pyqtgraph as pg
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QGridLayout, QGroupBox, QLabel, QVBoxLayout, QWidget
+)
+
+HISTORY = 600          # 60s at 10Hz
+
+pg.setConfigOptions(antialias=True, background=None, foreground="#bbb")
+
+
+class _Series:
+    def __init__(self, plot, colour, name):
+        self.t = deque(maxlen=HISTORY)
+        self.v = deque(maxlen=HISTORY)
+        self.curve = plot.plot(pen=pg.mkPen(colour, width=2), name=name)
+
+    def add(self, t_s, value):
+        if value is None:
+            return
+        self.t.append(t_s)
+        self.v.append(float(value))
+        self.curve.setData(list(self.t), list(self.v))
+
+
+class TelemetryView(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.plot_loop = self._make_plot("Loop rate (Hz)")
+        self.plot_loop.setYRange(0, 60)
+        self.plot_battery = self._make_plot("Battery (V)")
+        self.plot_heading = self._make_plot("Heading (deg)")
+
+        self.s_loop = _Series(self.plot_loop, "#4aa3df", "loop_hz")
+        self.s_battery = _Series(self.plot_battery, "#e0a33e", "battery_v")
+        self.s_heading = _Series(self.plot_heading, "#7fc36b", "heading_deg")
+
+        plots = QVBoxLayout()
+        plots.addWidget(self.plot_loop)
+        plots.addWidget(self.plot_battery)
+        plots.addWidget(self.plot_heading)
+
+        self.indicators = {}
+        grid_box = QGroupBox("State")
+        self.grid = QGridLayout(grid_box)
+        for i, key in enumerate((
+            "enabled", "failsafe", "link_ok", "wifi", "wifi_rssi",
+            "ctl_seq", "ctl_age_ms", "loop_overruns", "free_mem",
+            "wdt_trips", "commands_running", "outputs", "drive", "rx",
+            "actions_held",
+        )):
+            label = QLabel(key)
+            label.setStyleSheet("color:#999;")
+            value = QLabel("-")
+            value.setTextFormat(Qt.TextFormat.RichText)
+            value.setWordWrap(True)
+            self.grid.addWidget(label, i // 2, (i % 2) * 2)
+            self.grid.addWidget(value, i // 2, (i % 2) * 2 + 1)
+            self.indicators[key] = value
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(plots, 3)
+        layout.addWidget(grid_box, 1)
+
+    def _make_plot(self, title):
+        plot = pg.PlotWidget(title=title)
+        plot.showGrid(x=True, y=True, alpha=0.2)
+        plot.setMinimumHeight(110)
+        plot.setMouseEnabled(x=False, y=False)
+        return plot
+
+    # ------------------------------------------------------------- update
+    def apply(self, msg: dict):
+        t_s = msg.get("t_ms", 0) / 1000.0
+        self.s_loop.add(t_s, msg.get("loop_hz"))
+        self.s_battery.add(t_s, msg.get("battery_v"))
+        self.s_heading.add(t_s, msg.get("heading_deg"))
+
+        merged = dict(msg)
+        merged.update(msg.get("state", {}))
+        for key, widget in self.indicators.items():
+            if key not in merged:
+                continue
+            widget.setText(self._render(key, merged[key]))
+
+    @staticmethod
+    def _render(key, value):
+        if isinstance(value, bool):
+            colour = "#7fc36b" if value else "#c25b5b"
+            if key == "failsafe":
+                colour = "#c25b5b" if value else "#7fc36b"
+            return '<b style="color:%s;">%s</b>' % (colour, str(value).upper())
+        if isinstance(value, dict):
+            if not value:
+                return '<span style="color:#666;">-</span>'
+            return ", ".join("%s=%s" % (k, v) for k, v in value.items())
+        if isinstance(value, list):
+            return ", ".join(str(v) for v in value) if value else \
+                '<span style="color:#666;">-</span>'
+        if value is None:
+            return '<span style="color:#666;">n/a</span>'
+        return str(value)

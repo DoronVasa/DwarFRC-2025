@@ -1,0 +1,219 @@
+"""
+DwarFRC driver station.
+
+Run:  python pc/app.py
+
+One QTimer at 50Hz drives everything on the outbound side: poll the
+controller, shape the axes, translate to logical actions, send one
+control frame. Inbound is signal-driven off QUdpSocket. One event loop,
+no asyncio bridge.
+
+Safety posture on this side is intentionally modest: the PC cannot make
+the robot safe, only the Pico can. What the PC guarantees is that it
+never *asks* for enabled without a link and a controller, and that it
+returns to DISABLED on every transition that could have changed the
+world underneath it.
+"""
+
+import sys
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication, QHBoxLayout, QMainWindow, QVBoxLayout, QWidget
+)
+
+import protocol
+from input.bindings import Bindings
+from input.controller import ControllerReader
+from network.discovery import Discovery
+from network.link import Link
+from ui.connection_status import ConnectionStatus
+from ui.enable_toggle import EnableToggle
+from ui.log_view import LogView
+from ui.telemetry_view import TelemetryView
+
+DARK = """
+QWidget { background:#1e1e1e; color:#d0d0d0; }
+QGroupBox { border:1px solid #3a3a3a; margin-top:8px; padding-top:8px; }
+QGroupBox::title { subcontrol-origin:margin; left:8px; color:#8a8a8a; }
+QLineEdit { background:#262626; border:1px solid #3a3a3a; padding:4px; }
+QPushButton { background:#2d2d2d; border:1px solid #3a3a3a; padding:6px; }
+QPushButton:hover { background:#383838; }
+QComboBox { background:#262626; border:1px solid #3a3a3a; padding:3px; }
+"""
+
+
+class DriverStation(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("DwarFRC Driver Station")
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        self.resize(980, 720)
+
+        self.bindings = Bindings()
+        self.controller = ControllerReader(self.bindings)
+        self.link = Link(self)
+        self.discovery = Discovery(self)
+
+        self.enable_toggle = EnableToggle()
+        self.status = ConnectionStatus()
+        self.telemetry_view = TelemetryView()
+        self.log_view = LogView()
+
+        self._build_layout()
+        self._wire()
+
+        self.tick_timer = QTimer(self)
+        self.tick_timer.timeout.connect(self.tick)
+        self.tick_timer.start(protocol.CONTROL_PERIOD_MS)
+
+        self._report_startup()
+
+    # ------------------------------------------------------------- layout
+    def _build_layout(self):
+        left = QVBoxLayout()
+        left.addWidget(self.enable_toggle)
+        left.addWidget(self.status)
+        left.addStretch(1)
+
+        right = QVBoxLayout()
+        right.addWidget(self.telemetry_view, 3)
+        right.addWidget(self.log_view, 2)
+
+        row = QHBoxLayout()
+        row.addLayout(left, 1)
+        row.addLayout(right, 2)
+
+        central = QWidget()
+        central.setLayout(row)
+        self.setCentralWidget(central)
+
+        # Space always disables, from anywhere in the window.
+        kill = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
+        kill.setContext(Qt.ShortcutContext.ApplicationShortcut)
+        kill.activated.connect(
+            lambda: self.enable_toggle.force_disable("spacebar"))
+
+        reload_action = QAction("Reload bindings", self)
+        reload_action.setShortcut(QKeySequence("Ctrl+R"))
+        reload_action.triggered.connect(self._reload_bindings)
+        self.addAction(reload_action)
+
+    def _wire(self):
+        self.link.telemetryReceived.connect(self._on_telemetry)
+        self.link.logReceived.connect(self._on_log)
+        self.link.linkStateChanged.connect(self._on_link_state)
+        self.discovery.picoAddressChanged.connect(self._on_address)
+        self.discovery.beaconAgeChanged.connect(self._on_beacon_age)
+        self.status.manualIpChanged.connect(self._on_manual_ip)
+
+    def _report_startup(self):
+        self.log_view.append_local("INFO", "driver station started, DISABLED")
+        if self.link.bind_error:
+            self.log_view.append_local(
+                "ERROR", "cannot bind telemetry port %d: %s"
+                % (protocol.TELEMETRY_PORT, self.link.bind_error))
+        if self.discovery.bind_error:
+            self.log_view.append_local(
+                "ERROR", "cannot bind discovery port %d: %s"
+                % (protocol.DISCOVERY_PORT, self.discovery.bind_error))
+        if self.bindings.error:
+            self.log_view.append_local("WARN", self.bindings.error)
+        self.log_view.append_local(
+            "INFO", "listening: telemetry %d, discovery %d; sending control to %d"
+            % (protocol.TELEMETRY_PORT, protocol.DISCOVERY_PORT,
+               protocol.CONTROL_PORT))
+
+    # -------------------------------------------------------------- slots
+    def _on_address(self, ip):
+        # A changed address means the Pico rebooted or DHCP moved it.
+        # Neither is a safe moment to still be enabled.
+        self.enable_toggle.force_disable("robot address changed")
+        self.link.set_target(ip)
+        self.status.set_target(ip, self.discovery.manual_ip is not None)
+        self.log_view.append_local("INFO", "robot at %s" % ip)
+
+    def _on_manual_ip(self, text):
+        self.enable_toggle.force_disable("manual address change")
+        self.discovery.set_manual_ip(text)
+        target = self.discovery.target_ip()
+        self.link.set_target(target)
+        self.status.set_target(target, self.discovery.manual_ip is not None)
+        self.log_view.append_local(
+            "INFO", "manual address %s" % (self.discovery.manual_ip or "cleared"))
+
+    def _on_beacon_age(self, age):
+        self.status.set_beacon_age(age, self.discovery.beacon_fresh())
+
+    def _on_link_state(self, ok):
+        self.enable_toggle.set_link_ok(ok)
+        self.log_view.append_local(
+            "INFO" if ok else "WARN",
+            "telemetry link %s" % ("up" if ok else "lost"))
+
+    def _on_telemetry(self, msg):
+        self.telemetry_view.apply(msg)
+        self.status.set_rssi(msg.get("state", {}).get("wifi_rssi"))
+
+    def _on_log(self, msg):
+        self.log_view.append(
+            msg.get("level", "INFO"), msg.get("t_ms", 0), msg.get("msg", ""))
+
+    def _reload_bindings(self):
+        error = self.bindings.load()
+        self.bindings.clear_edges()
+        self.log_view.append_local(
+            "WARN" if error else "INFO", error or "bindings reloaded")
+
+    # --------------------------------------------------------------- tick
+    def tick(self):
+        snapshot = self.controller.poll()
+        self.enable_toggle.set_controller_ok(snapshot.connected)
+        self.status.set_controller(
+            snapshot.connected, snapshot.name, snapshot.backend)
+
+        if snapshot.connected:
+            vx, vy, omega = self.bindings.drive_from(snapshot)
+            held, pressed, released = self.bindings.actions_from(snapshot)
+        else:
+            # No controller: transmit neutral rather than the last known
+            # sticks. The Pico would failsafe anyway if we stopped sending,
+            # but stopping is not the message we mean here.
+            self.bindings.clear_edges()
+            vx = vy = omega = 0.0
+            held = pressed = released = []
+
+        enabled = self.enable_toggle.is_enabled()
+        if not enabled:
+            vx = vy = omega = 0.0
+
+        self.link.send_control(enabled, vx, vy, omega, held, pressed, released)
+
+        self.status.set_link(self.link.link_ok, self.link.telemetry_age_ms())
+        self.status.set_counters(
+            self.link.sent_count, self.link.telemetry_count,
+            self.link.send_errors)
+
+    # -------------------------------------------------------------- close
+    def closeEvent(self, event):
+        # Send a final DISABLED frame as a courtesy. The robot does not
+        # depend on it arriving - that is the entire point of the Pico's
+        # watchdog - but arriving is faster than timing out.
+        self.enable_toggle.force_disable("app closing")
+        for _ in range(3):
+            self.link.send_control(False, 0, 0, 0, [], [], [])
+        self.controller.close()
+        super().closeEvent(event)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setStyleSheet(DARK)
+    window = DriverStation()
+    window.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
