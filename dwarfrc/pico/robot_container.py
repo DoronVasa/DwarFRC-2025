@@ -1,14 +1,22 @@
 """
-RobotContainer - where logical actions meet commands.
+RobotContainer - where subsystems are built and logical actions meet
+commands.
 
-The PC sends logical action names ("intake_toggle"), never physical
+The PC sends logical action names ("reset_field_forward"), never physical
 button indices. Remapping which physical button does what is a PC-side
 JSON edit; this file only ever deals in names that mean something.
 
-No bindings are configured yet because no mechanisms exist. The plumbing
-is here and tested by the Phase 1 smoke test (an unbound action is
-counted and reported in telemetry, not silently dropped).
+Hardware construction lives in setup(), not __init__, so nothing touches
+a pin until the boot sequence explicitly says so.
 """
+
+from commands.drive_command import (
+    CalibrateHeadingCommand,
+    DriveCommand,
+    ResetFieldForwardCommand,
+    ToggleFieldOrientedCommand,
+)
+from subsystems.drivetrain import Drivetrain
 
 HELD = "held"
 PRESSED = "pressed"
@@ -16,16 +24,47 @@ TOGGLE = "toggle"
 
 
 class RobotContainer:
-    def __init__(self, scheduler, state):
+    def __init__(self, scheduler, state, telemetry=None):
         self.scheduler = scheduler
         self.state = state
+        self.telemetry = telemetry
+        self.drivetrain = None
         self._bindings = {}          # action -> (mode, command)
         self._held_active = {}       # action -> command currently running
         self._toggled = set()
         self.unbound_actions = {}    # action -> count, surfaced in telemetry
+
+    # ------------------------------------------------------------ construction
+    def setup(self):
+        """Build subsystems, register them, then bind actions."""
+        self.drivetrain = Drivetrain(self.telemetry)
+        self.drivetrain.setup()
+        self.scheduler.register_subsystem(self.drivetrain)
+        self.scheduler.set_default_command(
+            self.drivetrain, DriveCommand(self.drivetrain, self.state))
+
+        if self.telemetry:
+            self.telemetry.add_provider(self.drivetrain.telemetry)
+
         self.configure_bindings()
 
-    # ------------------------------------------------------------ binding
+    def configure_bindings(self):
+        """Bind logical actions to commands.
+
+        Physical button -> logical action lives in pc/input/bindings.json.
+        Changing which button re-zeroes the heading does not touch this
+        file, and adding an action here does not touch the PC.
+        """
+        drivetrain = self.drivetrain
+
+        self.bind_pressed("reset_field_forward",
+                          ResetFieldForwardCommand(drivetrain))
+        self.bind_pressed("toggle_field_oriented",
+                          ToggleFieldOrientedCommand(drivetrain))
+        self.bind_held("calibrate_heading",
+                       CalibrateHeadingCommand(drivetrain, self.telemetry))
+
+    # ------------------------------------------------------------ binding api
     def bind_held(self, action, command):
         """Run while the action is held, cancel on release (whileTrue)."""
         self._bindings[action] = (HELD, command)
@@ -38,33 +77,17 @@ class RobotContainer:
         """Press to start, press again to cancel (toggleOnTrue)."""
         self._bindings[action] = (TOGGLE, command)
 
-    def configure_bindings(self):
-        """Bind logical actions to commands here.
-
-        Phase 2 example, once a drivebase exists:
-
-            self.bind_held("precision_mode", PrecisionDriveCommand(self.drive))
-            self.bind_pressed("reset_heading", InstantCommand(
-                self.drive.zero_heading, (self.drive,), name="ZeroHeading"))
-        """
-        pass
-
     # --------------------------------------------------------------- tick
     def poll(self, enabled):
         """Translate the current action state into scheduler activity.
 
         Edges are drained every tick regardless of enabled state, so a
         press that happened while disabled cannot fire late on enable.
+        Commands that opt into runsWhenDisabled() still get their edges,
+        which is what lets heading calibration run on the bench.
         """
         pressed, released = self.state.take_edges()
         held = set(self.state.actions_held)
-
-        if not enabled:
-            for action, command in list(self._held_active.items()):
-                self.scheduler.cancel(command)
-                del self._held_active[action]
-            self._toggled.clear()
-            return
 
         for action in pressed:
             binding = self._bindings.get(action)
@@ -72,24 +95,26 @@ class RobotContainer:
                 self._note_unbound(action)
                 continue
             mode, command = binding
+            if not enabled and not command.runsWhenDisabled():
+                continue
             if mode == PRESSED:
                 self.scheduler.schedule(command)
             elif mode == TOGGLE:
                 if action in self._toggled:
                     self.scheduler.cancel(command)
                     self._toggled.discard(action)
-                else:
-                    if self.scheduler.schedule(command):
-                        self._toggled.add(action)
+                elif self.scheduler.schedule(command):
+                    self._toggled.add(action)
 
-        for action, binding in self._bindings.items():
-            mode, command = binding
+        for action, (mode, command) in self._bindings.items():
             if mode != HELD:
                 continue
-            if action in held and action not in self._held_active:
+            allowed = enabled or command.runsWhenDisabled()
+            wanted = action in held and allowed
+            if wanted and action not in self._held_active:
                 if self.scheduler.schedule(command):
                     self._held_active[action] = command
-            elif action not in held and action in self._held_active:
+            elif not wanted and action in self._held_active:
                 self.scheduler.cancel(command)
                 del self._held_active[action]
 
@@ -99,14 +124,13 @@ class RobotContainer:
 
         # A toggled command that ended on its own should re-arm.
         for action in list(self._toggled):
-            _, command = self._bindings[action]
-            if not self.scheduler.is_scheduled(command):
+            if not self.scheduler.is_scheduled(self._bindings[action][1]):
                 self._toggled.discard(action)
 
     def _note_unbound(self, action):
         self.unbound_actions[action] = self.unbound_actions.get(action, 0) + 1
 
-    def telemetry(self):
+    def telemetry_data(self):
         return {
             "actions_held": list(self.state.actions_held),
             "actions_bound": len(self._bindings),

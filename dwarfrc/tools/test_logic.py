@@ -2,18 +2,11 @@
 import sys, os, types, json
 
 ROOT = "/mnt/user-data/outputs/dwarfrc"
-sys.path.insert(0, os.path.join(ROOT, "pico"))
+sys.path.insert(0, os.path.join(ROOT, "pico")); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # --- stub the MicroPython-only bits so CPython can import the modules ---
-sys.modules['network'] = types.ModuleType('network')
-sys.modules['machine'] = types.ModuleType('machine')
-sys.modules['socket'] = __import__('socket')
 
-# --- MicroPython time shims so clock.py imports under CPython ---
-import time as _t
-if not hasattr(_t, "ticks_ms"):
-    _t.ticks_ms = lambda: int(_t.monotonic() * 1000) & 0x3FFFFFFF
-    _t.ticks_diff = lambda a, b: ((a - b + 0x20000000) & 0x3FFFFFFF) - 0x20000000
+import mp_stubs; mp_stubs.install()
 
 import constants, clock
 from comms import protocol
@@ -34,10 +27,11 @@ def check(label, cond):
 print("\n== PWM conflict detection ==")
 conflicts = constants.check_pwm_conflicts()
 for c in conflicts: print("   ->", c)
-check("detects the GP2/GP18 slice collision", len(conflicts) == 1)
-check("pwm_slice(2) == pwm_slice(18)", constants.pwm_slice(2) == constants.pwm_slice(18) == (1,'A'))
-check("proposed fix GP5 is clean", constants.pwm_slice(5) not in
-      [constants.pwm_slice(g) for g in (13,18,26)])
+check("no PWM slice conflicts after the GP2->GP5 rewire", conflicts == [])
+check("all four PWM pins on distinct slice+channel",
+      len(set(constants.pwm_slice(g) for g in (5,13,18,26))) == 4)
+check("GP2/GP18 would still collide (guard is real, not vacuous)",
+      constants.pwm_slice(2) == constants.pwm_slice(18) == (1,'A'))
 
 print("\n== protocol validation ==")
 good = {"type":"control","seq":1,"enabled":True,
@@ -191,6 +185,10 @@ check("loads bindings.json", b.error is None)
 s = Snap({"left_y":-1.0,"left_x":0.0,"right_x":0.0}, {})
 vx, vy, om = b.drive_from(s)
 check("full forward stick -> vx +1.0", abs(vx - 1.0) < 1e-6)
+s = Snap({"left_y":0.0,"left_x":-1.0,"right_x":0.0}, {})
+check("stick LEFT -> +vy (WPILib: +y is left)", b.drive_from(s)[1] > 0.99)
+s = Snap({"left_y":0.0,"left_x":0.0,"right_x":-1.0}, {})
+check("stick right-x LEFT -> +omega (CCW positive)", b.drive_from(s)[2] > 0)
 s = Snap({"left_y":0.05,"left_x":0.05,"right_x":0.05}, {})
 check("deadband kills small noise", b.drive_from(s) == (0.0, 0.0, 0.0))
 check("deadband edge is continuous", abs(_deadband(0.0801, 0.08)) < 0.002)
@@ -198,13 +196,16 @@ s = Snap({"left_y":-0.5,"left_x":0,"right_x":0}, {})
 expected = ((0.5 - 0.08) / 0.92) ** 2   # deadband rescale, then square
 check("square curve applied after deadband rescale",
       abs(b.drive_from(s)[0] - expected) < 1e-6)
-s = Snap({}, {"cross": True})
+s = Snap({}, {"options": True})
 held, pressed, released = b.actions_from(s)
-check("button -> logical action", held == ["demo_action"] and pressed == ["demo_action"])
+check("button -> logical action",
+      held == ["reset_field_forward"] and pressed == ["reset_field_forward"])
 held, pressed, released = b.actions_from(s)
-check("held does not re-fire press edge", held == ["demo_action"] and pressed == [])
-held, pressed, released = b.actions_from(Snap({}, {"cross": False}))
-check("release edge emitted once", released == ["demo_action"] and held == [])
+check("held does not re-fire press edge",
+      held == ["reset_field_forward"] and pressed == [])
+held, pressed, released = b.actions_from(Snap({}, {"options": False}))
+check("release edge emitted once",
+      released == ["reset_field_forward"] and held == [])
 
 import protocol as pc_protocol
 msg = pc_protocol.make_control(1, True, 0.5, 0, 0, ["a"], ["a"], [])

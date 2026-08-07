@@ -1,6 +1,6 @@
 # Architecture
 
-Status: **reviewed and accepted (2026-08); Phase 1 implemented**. The
+Status: **reviewed and accepted (2026-08); Phases 1 and 2 implemented**. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
 left to drift — see `ROADMAP.md` for what's built vs. planned.
@@ -357,7 +357,18 @@ Recorded here rather than left to drift from the code.
   mechanism — the Pico's watchdog remains the only thing that actually
   makes the robot safe.
 
-## 11. New open item — PWM slice collision (blocking for Phase 2)
+## 11. ~~PWM slice collision~~ — RESOLVED 2026-08
+
+Right PWM A was moved from GP2 to **GP5** (physical pin 7). The four
+motor PWM pins now sit on slices 2B, 6B, 1A and 5A — four distinct
+slices, no shared compare registers. GP2 is free.
+`constants.check_pwm_conflicts()` stays in place as a regression guard
+and is clean; the host test suite asserts both that it passes now and
+that it would still catch the old GP2/GP18 pairing.
+
+The original analysis is kept below for the record.
+
+### Original finding
 
 Resolving the PWM A question created a new one. On RP2350A (Pico 2 W,
 GPIO0-29) the PWM block maps GPIOs to slices as
@@ -382,3 +393,132 @@ channels A and B. Sharing a slice across *different* channels is fine —
 duty cycles stay independent, only the frequency is shared, and all four
 motors run at `PWM_FREQ_HZ` anyway. Sharing a slice *and* channel is the
 failure mode.
+
+
+## 12. Drivetrain (Phase 2)
+
+### Frame convention
+
+WPILib's, so it transfers: **+vx forward** (away from the driver),
+**+vy left**, **+omega counter-clockwise**, heading increasing CCW. The
+DualSense reports +y downward and +x rightward, so `left_y` and `right_x`
+are both inverted in `bindings.json` to land in this frame. Getting this
+consistent matters more than which convention is chosen — a sign error
+here is a robot that strafes the wrong way only when field-oriented is
+on, which is a miserable thing to debug on the floor.
+
+### Kinematics
+
+Normalized inverse mecanum, X-roller:
+
+```
+front_left  = vx - vy - omega        back_left  = vx + vy - omega
+front_right = vx + vy + omega        back_right = vx - vy + omega
+```
+
+Then desaturated by the largest magnitude if any wheel exceeds 1.0.
+Desaturation divides **all four together**, never per-wheel: scaling
+wheels independently changes the direction the robot travels, not just
+its speed.
+
+The normalized form is used rather than WPILib's m/s form because track
+width and wheelbase are unmeasured. The cost is that `omega` is in
+arbitrary units rather than rad/s, which only matters for odometry — and
+there are no encoders, so there is no odometry either way.
+
+### Field-oriented control
+
+The translation vector is rotated from the field frame into the robot
+frame before kinematics:
+
+```
+vx_robot =  vx*cos(θ) + vy*sin(θ)
+vy_robot = -vx*sin(θ) + vy*cos(θ)      θ = heading − field_forward
+```
+
+`omega` is never transformed — spinning is spinning in either frame.
+
+`field_forward` is captured from the **first trustworthy magnetometer
+reading after power-on**, not from the first reading: an unhealthy sample
+would bake a wrong reference in permanently. It is re-capturable at any
+time from the `reset_field_forward` action, which is the standard fix for
+accumulated heading error.
+
+Fallback is automatic and honest. If the magnetometer is missing or
+unhealthy, the drivetrain reverts to robot-oriented and says so in
+`field_frame_active`. A robot steered in a frame that is silently wrong
+is worse than one steered in an honest one.
+
+### Speed matching (the 330 vs 120 RPM mismatch)
+
+The right-hand N20s are geared for 120 RPM at 5V, the left-hand pair for
+330 RPM. Equal duty cycles therefore produce a robot that curves rather
+than drives straight, and on a mecanum base a wheel-speed disagreement
+does not merely bias the heading — it breaks translation, because
+translation *is* the ratio between wheel speeds.
+
+The only correction available without encoders is to hold the fast pair
+back to the slow pair's ceiling. There is no way to speed the slow pair
+up; they are already at their gearing limit.
+
+`TB6612Motor.set()` therefore takes a fraction of the **robot's** top
+speed, not the motor's, and converts:
+
+```
+duty = min_duty + |speed| * speed_scale * (1 - min_duty)
+speed_scale = robot_max_rpm / this_motor_max_rpm     (120/330 = 0.364 left)
+```
+
+This is deliberately located in the motor rather than the drivetrain:
+the drivetrain thinks in wheel speeds, and per-motor characterization is
+a property of the motor. When the mismatched pair is replaced, set all
+four entries in `MOTOR_FREE_RPM` equal — or flip `SPEED_MATCH_ENABLED`
+to False — and every scale returns to 1.0 with nothing else changing.
+
+Cost of the compensation, stated plainly: the robot's top speed is the
+slow pair's top speed, and the left wheels spend their entire range below
+36% duty. Which is exactly the region where an unmodelled stiction floor
+turns "slow" into "not moving", hence `MOTOR_MIN_DUTY` — measured per
+motor, defaulting to 0.0 until it is.
+
+Caveat: duty→RPM is assumed linear. That is decent mid-range and poor
+near zero, which is what the stiction term patches. Without encoders this
+cannot be better than the numbers in `constants.py`.
+
+### Magnetometer honesty
+
+Heading comes from `atan2` of two axes, so the robot must be roughly
+level; there is no accelerometer to tilt-compensate with. Three error
+sources, in order of severity:
+
+1. **Hard iron** — fixed offset from the motors' steel and magnets. Large
+   (tens of degrees uncalibrated) but correctable, which is what
+   `MAG_HARD_IRON` and the in-robot calibration routine are for.
+2. **Current-dependent distortion** — the field from motor current scales
+   with throttle, so calibration cannot remove it. Shows up as heading
+   drifting while driving hard and settling when stopped. Physical
+   mounting distance is the only real fix.
+3. **Environment** — steel benches, laptops, magnets. The magnitude
+   window (`MAG_FIELD_MIN_LSB`/`MAX_LSB`) catches gross cases and marks
+   the reading unhealthy rather than returning a confident wrong number.
+
+Heading is low-passed on the **unit vector**, not the angle: averaging
+degrees across the ±180° seam produces a heading pointing backwards.
+
+### Files added
+
+```
+pico/hal/tb6612.py            # concrete motor driver + build_drive_motors()
+pico/hal/mag3110.py           # magnetometer, filtering, calibration
+pico/subsystems/drivetrain.py # kinematics, FOC, subsystem lifecycle
+pico/commands/drive_command.py# DriveCommand + heading utilities
+```
+
+`subsystems/` and `commands/` are new top-level packages, mirroring
+WPILib's layout. This is a **deviation from the README's original
+instruction** to put subsystem code under `command_based/`, made
+deliberately: `command_based/` holds the framework, and mixing
+robot-specific mechanisms into it would blur exactly the boundary the
+project is trying to keep. The constraint that actually matters —
+`comms/` never touching mechanism code — is unchanged and still enforced
+by the host test suite. README updated to match.

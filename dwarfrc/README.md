@@ -42,11 +42,16 @@ inventing a new one.
 - **The Pico must zero motors on its own if the PC link goes stale** —
   don't make safety depend on the PC reliably sending a DISABLED frame.
 - **Communication/command-receiving code must not directly drive
-  mechanisms.** New subsystem code goes in `command_based/`/`hal/` on
-  the Pico side; `comms/` only ever updates shared state.
-- Don't add a concrete motor-driver implementation or drivebase logic
-  unless the task at hand is explicitly that phase — check `ROADMAP.md`
-  first. Earlier passes were deliberately infrastructure-only.
+  mechanisms.** `comms/` only ever updates shared state. Subsystems go in
+  `pico/subsystems/`, commands in `pico/commands/`, hardware drivers in
+  `pico/hal/`; `command_based/` holds the framework base classes only and
+  should not accumulate robot-specific code.
+- Check `ROADMAP.md` before adding a mechanism. The drivetrain exists as
+  of Phase 2; nothing else does, and no manipulator hardware is built.
+- **Don't "simplify" the speed-matching layer.** The left and right N20s
+  have different gear ratios (330 vs 120 RPM), so equal duty cycles make
+  the robot curve. `TB6612Motor.set()` takes a fraction of the *robot's*
+  top speed, not the motor's, on purpose.
 
 ## Repo layout
 
@@ -71,8 +76,10 @@ pico/                    # MicroPython firmware
   telemetry.py                # telemetry snapshots + rate-limited logs
   secrets.example.py           # copy to secrets.py (gitignored)
   comms/                        # protocol.py, link.py, watchdog.py
-  command_based/                 # command.py, subsystem.py, scheduler.py
-  hal/                            # motor.py — interface + registry only
+  command_based/                 # framework only: command, subsystem, scheduler
+  subsystems/                      # drivetrain.py
+  commands/                         # drive_command.py
+  hal/                               # motor.py (ABC), tb6612.py, mag3110.py
 
 pc/                      # PySide6 driver station
   app.py                 # always-on-top window, 50Hz control tick
@@ -92,7 +99,9 @@ pc/                      # PySide6 driver station
 | stick feel (deadband, curve, scale) | `pc/input/bindings.json` |
 | what a logical action does | `pico/robot_container.py` |
 | a message field | all three: both `protocol.py` files and `ARCHITECTURE.md` §8 |
-| anything mechanism-related | `pico/command_based/` or `pico/hal/` — never `comms/` |
+| a mechanism | `pico/subsystems/` + `pico/commands/` — never `comms/` |
+| motor gearing / speed matching | `constants.MOTOR_FREE_RPM`, `SPEED_MATCH_ENABLED` |
+| heading sign or calibration | `constants.MAG_*` |
 
 ## Conventions
 

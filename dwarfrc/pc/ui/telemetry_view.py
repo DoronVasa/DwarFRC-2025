@@ -44,11 +44,11 @@ class TelemetryView(QWidget):
         self.plot_loop = self._make_plot("Loop rate (Hz)")
         self.plot_loop.setYRange(0, 60)
         self.plot_battery = self._make_plot("Battery (V)")
-        self.plot_heading = self._make_plot("Heading (deg)")
+        self.plot_heading = self._make_plot("Heading (deg, field-relative)")
 
         self.s_loop = _Series(self.plot_loop, "#4aa3df", "loop_hz")
         self.s_battery = _Series(self.plot_battery, "#e0a33e", "battery_v")
-        self.s_heading = _Series(self.plot_heading, "#7fc36b", "heading_deg")
+        self.s_heading = _Series(self.plot_heading, "#7fc36b", "heading_rel_deg")
 
         plots = QVBoxLayout()
         plots.addWidget(self.plot_loop)
@@ -60,8 +60,11 @@ class TelemetryView(QWidget):
         self.grid = QGridLayout(grid_box)
         for i, key in enumerate((
             "enabled", "failsafe", "link_ok", "wifi", "wifi_rssi",
+            "field_oriented", "field_frame_active",
+            "field_forward_deg", "heading_rel_deg",
+            "mag_ok", "mag_field", "speed_match", "wheel_duty",
             "ctl_seq", "ctl_age_ms", "loop_overruns", "free_mem",
-            "wdt_trips", "commands_running", "outputs", "drive", "rx",
+            "wdt_trips", "commands_running", "drive", "rx",
             "actions_held",
         )):
             label = QLabel(key)
@@ -90,7 +93,10 @@ class TelemetryView(QWidget):
         t_s = msg.get("t_ms", 0) / 1000.0
         self.s_loop.add(t_s, msg.get("loop_hz"))
         self.s_battery.add(t_s, msg.get("battery_v"))
-        self.s_heading.add(t_s, msg.get("heading_deg"))
+        # Plot heading relative to the captured forward, not absolute:
+        # "how far off my field reference am I" is the operator question.
+        self.s_heading.add(
+            t_s, msg.get("heading_rel_deg") if msg.get("mag_ok") else None)
 
         merged = dict(msg)
         merged.update(msg.get("state", {}))
@@ -105,6 +111,9 @@ class TelemetryView(QWidget):
             colour = "#7fc36b" if value else "#c25b5b"
             if key == "failsafe":
                 colour = "#c25b5b" if value else "#7fc36b"
+            if key == "speed_match":
+                # Not a fault either way - it is a configuration state.
+                colour = "#e0a33e" if value else "#7a9ac2"
             return '<b style="color:%s;">%s</b>' % (colour, str(value).upper())
         if isinstance(value, dict):
             if not value:

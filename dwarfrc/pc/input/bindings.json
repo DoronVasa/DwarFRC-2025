@@ -1,15 +1,18 @@
 {
-  "_comment": "Physical control names -> logical action names. Edit freely; no code change needed. Physical axis names: left_x, left_y, right_x, right_y, l2, r2. Physical button names: cross, circle, square, triangle, l1, r1, l2_button, r2_button, share, options, ps, touchpad, l3, r3, dpad_up, dpad_down, dpad_left, dpad_right. Logical action names are whatever pico/robot_container.py binds; 'demo_action' below is a Phase 1 placeholder that is deliberately unbound on the Pico so the smoke test can prove the whole path works. Real actions get defined in Phase 2 alongside real mechanisms.",
-  "version": 1,
+  "_comment": "Physical control names -> logical action names. Edit freely; no firmware change needed. Physical axes: left_x, left_y, right_x, right_y, l2, r2. Physical buttons: cross, circle, square, triangle, l1, r1, l2_button, r2_button, share, options, ps, touchpad, l3, r3, dpad_up, dpad_down, dpad_left, dpad_right. Logical actions are bound in pico/robot_container.py.",
+  "_drive_convention": "WPILib field frame: +vx forward (away from driver), +vy LEFT, +omega counter-clockwise. Sticks report +y downward and +x rightward, so left_y and right_x are both inverted to match. Left stick translates, right stick rotates.",
+  "version": 2,
   "deadband": 0.08,
   "response_curve": "square",
   "drive": {
     "vx": {"source": "left_y", "invert": true, "scale": 1.0},
-    "vy": {"source": "left_x", "invert": false, "scale": 1.0},
-    "omega": {"source": "right_x", "invert": false, "scale": 0.8}
+    "vy": {"source": "left_x", "invert": true, "scale": 1.0},
+    "omega": {"source": "right_x", "invert": true, "scale": 0.7}
   },
   "actions": {
-    "cross": "demo_action"
+    "options": "reset_field_forward",
+    "triangle": "toggle_field_oriented",
+    "share": "calibrate_heading"
   },
   "fallback_axis_map": {
     "left_x": 0,

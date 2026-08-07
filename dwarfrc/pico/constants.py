@@ -51,7 +51,7 @@ WATCHDOG_TIMEOUT_MS = 250
 # exists only to recover from an outright firmware hang, never as the
 # primary safety mechanism. Motors default off at boot, so a reset is safe.
 HW_WDT_TIMEOUT_MS = 1500
-HW_WDT_ENABLED = False            # set False while debugging at the REPL
+HW_WDT_ENABLED = True            # set False while debugging at the REPL
 
 # --------------------------------------------------------------- logging
 LOG_QUEUE_MAX = 64               # drop-oldest beyond this
@@ -78,18 +78,16 @@ BATTERY_DIVIDER_RATIO = 3.0
 # --------------------------------------------------------------- motors
 PWM_FREQ_HZ = 20000              # above audible; TB6612 tolerates up to 100kHz
 
-# TB6612FNG wiring. STBY on both drivers is tied to VCC (confirmed in
-# hardware), so there is no software standby control.
+# TB6612FNG wiring, per docs/hardware/pinout.csv (rev 2026-08).
+# STBY on both drivers is tied to VCC, so there is no software standby
+# control - Motor.stop() must drive the IN pins, never assert standby.
 #
-# TODO(hardware): GP2 and GP18 are BOTH PWM slice 1 channel A on RP2350A.
-# They share one compare register, so back_right and front_left cannot be
-# given different speeds. Move Right PWM A from GP2 to GP5 (slice 2B) and
-# update RIGHT_DRIVER["pwm_a"] below. check_pwm_conflicts() warns at boot
-# until this is resolved. Not load-bearing in Phase 1 (no concrete motor
-# driver exists yet) - blocking for Phase 2.
+# PWM slices after the GP2 -> GP5 rewire: GP5=2B, GP13=6B, GP18=1A,
+# GP26=5A. All four are on distinct slices; check_pwm_conflicts() is
+# clean and stays in place as a regression guard.
 RIGHT_DRIVER = {
     "name": "right",
-    "pwm_a": 2,    # <-- conflicts with left pwm_a; see TODO above
+    "pwm_a": 5,
     "ain1": 4,
     "ain2": 3,
     "pwm_b": 13,
@@ -117,20 +115,97 @@ MOTORS = {
     "back_right": ("right", "a"),
 }
 
-# Per-motor inversion, applied by the concrete driver in Phase 2. Left
-# side is typically inverted on a mirrored drivebase; unverified until a
-# motor actually spins, so all False for now.
+# Per-motor inversion. On a mirrored drivebase one side is normally
+# inverted; which side depends on how the leads are landed, so these are
+# unverified until each wheel has been watched individually.
+# BRING-UP: see docs/SETUP.md "Drivetrain bring-up" for the one-wheel-at-
+# a-time procedure that sets these correctly.
 MOTOR_INVERTED = {
     "front_left": False,
     "back_left": False,
-    "front_right": False,
-    "back_right": False,
+    "front_right": True,
+    "back_right": True,
 }
 
-# Mechanical / kinematic constants (Phase 2 - placeholders, unmeasured).
+# Motor brake behaviour on stop(). True = short brake (both IN pins high),
+# False = coast. Brake is the safer default: a disabled robot should not
+# keep rolling. Note the TB6612 short-brakes during the PWM off-time
+# regardless, which is what makes low-duty control reasonably linear.
+MOTOR_BRAKE_ON_STOP = True
+
+# --------------------------------------------------------------- speed match
+# The right-hand N20s have a different gearbox from the left-hand pair.
+# Free speed at 5V, per motor. These are the numbers everything else is
+# derived from - when the mismatched pair is replaced, set all four equal
+# (or flip SPEED_MATCH_ENABLED to False) and nothing else changes.
+MOTOR_FREE_RPM = {
+    "front_left": 330.0,
+    "back_left": 330.0,
+    "front_right": 120.0,
+    "back_right": 120.0,
+}
+
+# When True, every wheel is scaled to the speed of the SLOWEST wheel so
+# the robot tracks straight. This costs the fast pair most of its range -
+# with 330 vs 120 the left wheels are capped at ~36% duty - but a mecanum
+# base whose wheels disagree does not translate, it curves.
+# Set False once all four motors match.
+SPEED_MATCH_ENABLED = True
+
+# Stiction feedforward: the duty at which each motor *just* starts to
+# turn under load. Measured, not guessed - 0.0 means "not yet measured",
+# which is safe but makes low-speed control mushy, and matters more than
+# usual for the geared-down left pair. See docs/SETUP.md.
+MOTOR_MIN_DUTY = {
+    "front_left": 0.0,
+    "back_left": 0.0,
+    "front_right": 0.0,
+    "back_right": 0.0,
+}
+
+# Mechanical / kinematic constants - still unmeasured. The drivetrain
+# uses the normalized mecanum form, which does not need them; they are
+# only required for real odometry or m/s setpoints.
 WHEEL_DIAMETER_M = None
 TRACK_WIDTH_M = None
 WHEEL_BASE_M = None
+
+# --------------------------------------------------------------- magnetometer
+MAG_ENABLED = True
+MAG_WHO_AM_I = 0xC4
+MAG_READ_PERIOD_MS = 20          # every control tick
+MAG_STALE_MS = 300               # no good sample in this long -> unhealthy
+
+# Heading sign and zero. The magnetic vector rotates opposite to the
+# robot in the body frame, so CCW-positive heading needs a sign flip.
+# BRING-UP: rotate the robot counter-clockwise. If heading_deg goes DOWN,
+# flip this sign.
+MAG_HEADING_SIGN = -1.0
+MAG_HEADING_OFFSET_DEG = 0.0     # mounting rotation of the sensor vs chassis
+
+# Hard-iron offsets in raw LSB, subtracted before computing heading.
+# Produced by the in-robot calibration routine (hold the calibrate
+# binding and spin the robot slowly through two full turns); the values
+# it prints go here.
+MAG_HARD_IRON = {"x": 0.0, "y": 0.0}
+MAG_SOFT_IRON = {"x": 1.0, "y": 1.0}
+
+# Heading low-pass, applied to the unit vector so it is wrap-safe.
+# 1.0 = no filtering, lower = smoother and laggier.
+MAG_FILTER_ALPHA = 0.30
+
+# Disturbance rejection. MAG3110 is 0.10 uT/LSB and Earth's field is
+# 25-65 uT, so a sane horizontal magnitude is roughly 150-800 LSB.
+# Outside this the reading is being swamped - by motor current, a magnet,
+# or a steel table - and heading is not trustworthy.
+MAG_FIELD_MIN_LSB = 120.0
+MAG_FIELD_MAX_LSB = 1200.0
+
+# --------------------------------------------------------------- drive
+# Field-oriented by default. Falls back to robot-oriented automatically
+# if the magnetometer is missing or unhealthy - a robot you cannot steer
+# is worse than one steered in the wrong frame.
+FIELD_ORIENTED_DEFAULT = True
 
 # --------------------------------------------------------------- input shaping
 # The PC already applies deadband and response curve before transmitting.

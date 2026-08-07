@@ -1,10 +1,11 @@
 # Roadmap
 
-## Status: Phase 1 complete (2026-08). Phase 2 blocked on one hardware fix.
+## Status: Phase 2 (drivetrain) complete (2026-08). Not yet driven on hardware.
 
-`docs/ARCHITECTURE.md` was reviewed and accepted, and Phase 1 is
-implemented in `pico/` and `pc/`. No motor has been driven yet — there is
-still no concrete motor driver, by design.
+The mecanum drivetrain, TB6612 driver, MAG3110 heading and field-oriented
+control are written and pass host-side tests. Nothing has been run on the
+robot yet — `docs/SETUP.md` §6b is the bring-up procedure that must come
+before the first enable.
 
 ## Resolved before implementation
 
@@ -79,34 +80,64 @@ and robot address change.
 Two bugs were found and fixed this way: sequence-restart detection keyed
 on magnitude instead of elapsed time, and the Qt always-on-top flag name.
 
-## Blocking Phase 2
+## Resolved before Phase 2
 
-- [ ] **Resolve the PWM slice collision.** `GP2` (Right PWM A) and `GP18`
-      (Left PWM A) are both slice 1 channel A on RP2350A and share a
-      compare register, so back-right and front-left cannot hold
-      different speeds. Recommended: move Right PWM A to **GP5**
-      (physical pin 7, slice 2B) and update `RIGHT_DRIVER["pwm_a"]`.
-      `check_pwm_conflicts()` warns at boot until then. See
-      `docs/ARCHITECTURE.md` §11.
-- [ ] Confirm TB6612 logic VCC is on 3V3(OUT), not the 5V rail
-      (`docs/PROJECT_CONTEXT.md` § Power).
-- [ ] Run the §6 smoke test against real hardware.
+- [x] PWM slice collision — Right PWM A moved GP2 → **GP5** (slice 2B).
+      All four motor PWM pins now on distinct slices.
+      `check_pwm_conflicts()` is clean and stays as a regression guard.
+- [x] TB6612 logic VCC confirmed on 3V3(OUT), STBY tied to VCC.
+- [x] `docs/hardware/pinout.csv` regenerated from the corrected source.
 
-## Phase 2 — first real subsystem (not started)
+## Phase 2 — drivetrain (written, not yet driven)
 
-- [ ] Drivebase subsystem: concrete `TB6612Motor` (PWM + IN1/IN2, brake
-      on stop), mecanum kinematics, wire the `drive` axes from the
-      control message into a real `DriveCommand` as the drivebase's
-      default command.
-- [ ] Per-motor inversion values in `constants.MOTOR_INVERTED` —
-      currently all `False` and unverified, since nothing has spun.
-- [ ] MAG3110 heading integration into telemetry (`heading_deg` is
-      already present-but-null in the schema, so the plot binds already).
-- [ ] Measure and fill in `WHEEL_DIAMETER_M`, `TRACK_WIDTH_M`,
-      `WHEEL_BASE_M` — currently `None` placeholders.
-- [ ] Battery telemetry: needs a divider wired to a free ADC pin
-      (`constants.BATTERY_ADC_PIN` is `None`). VSYS/3 on GP29 is not
-      usable while WiFi is up on the Pico 2 W.
+- [x] `hal/tb6612.py` — concrete `TB6612Motor` (PWM + IN1/IN2, short
+      brake on stop) and `build_drive_motors()`.
+- [x] `hal/mag3110.py` — magnetometer driver, wrap-safe unit-vector
+      filtering, magnitude-based health check, hard-iron calibration.
+- [x] `subsystems/drivetrain.py` — normalized mecanum kinematics,
+      field-oriented transform, automatic robot-oriented fallback.
+- [x] `commands/drive_command.py` — `DriveCommand` as the drivetrain's
+      default command, plus heading reset / frame toggle / calibration.
+- [x] **Speed matching** for the 330 vs 120 RPM gear mismatch, with
+      `SPEED_MATCH_ENABLED` to switch it off once the motors match.
+- [x] Stiction feedforward hooks (`MOTOR_MIN_DUTY`) — plumbed, values
+      still 0.0 until measured on the robot.
+- [x] Heading, drive frame, wheel duties and magnetometer health added to
+      telemetry and to the PC's state grid; the heading plot now shows
+      heading *relative to the captured forward*.
+- [x] Host tests: kinematics, desaturation, FOC rotation at every angle,
+      heading wrap, speed-match RPM equality, stiction monotonicity,
+      TB6612 pin truth table, and drivetrain integration including
+      magnetometer-failure fallback.
+
+### Bring-up, before the first enable (`docs/SETUP.md` §6b)
+
+- [ ] Verify wheel directions → set `MOTOR_INVERTED` (currently a guess:
+      right side inverted, unverified).
+- [ ] Verify heading sign → confirm or flip `MAG_HEADING_SIGN`.
+- [ ] Run hard-iron calibration → paste `MAG_HARD_IRON` / `MAG_SOFT_IRON`
+      into `constants.py`.
+- [ ] Verify field-oriented behaviour with a 90° hand-rotation test.
+- [ ] Measure and set `MOTOR_MIN_DUTY` per motor.
+- [ ] Run the §6 smoke test against real hardware (still never done).
+
+## Phase 3 — candidates (not scoped)
+
+- [ ] Encoders. Everything about the speed matching is open-loop and
+      assumes duty ∝ RPM. Encoders would replace the whole compensation
+      layer with closed-loop velocity control and make the assumption
+      unnecessary.
+- [ ] Replace the mismatched right-hand N20s. Then set all four
+      `MOTOR_FREE_RPM` equal (or `SPEED_MATCH_ENABLED = False`) and the
+      robot gets its top speed back — currently capped at 120 RPM.
+- [ ] Measure `WHEEL_DIAMETER_M`, `TRACK_WIDTH_M`, `WHEEL_BASE_M` — only
+      needed for real odometry or m/s setpoints.
+- [ ] Battery telemetry: needs a divider on a free ADC pin
+      (`BATTERY_ADC_PIN` is `None`). VSYS/3 on GP29 is unusable while
+      WiFi is up on the Pico 2 W.
+- [ ] Heading-hold: hold an angle when the rotation stick is centred.
+      Straightforward once heading is trusted, and would mask some of the
+      current-dependent magnetic drift.
 
 ## Deliberately deferred / not detailed
 

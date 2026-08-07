@@ -1,0 +1,49 @@
+"""Shim MicroPython-only modules so the firmware imports under CPython.
+
+Not a simulator - just enough of machine/network/time for the pure-logic
+and driver-mapping tests to run off-hardware.
+"""
+import sys, types, time as _t
+
+if not hasattr(_t, "ticks_ms"):
+    _t.ticks_ms = lambda: int(_t.monotonic() * 1000) & 0x3FFFFFFF
+    _t.ticks_diff = lambda a, b: ((a - b + 0x20000000) & 0x3FFFFFFF) - 0x20000000
+
+
+class Pin:
+    OUT = 1
+    IN = 0
+    def __init__(self, n, mode=None, value=0): self.n = n; self._v = value
+    def value(self, v=None):
+        if v is None: return self._v
+        self._v = v
+
+
+class PWM:
+    def __init__(self, pin): self.pin = pin; self._duty = 0; self._freq = 0
+    def freq(self, f=None):
+        if f is None: return self._freq
+        self._freq = f
+    def duty_u16(self, d=None):
+        if d is None: return self._duty
+        self._duty = d
+
+
+class I2C:
+    """Refuses reads by default, which is how a missing sensor behaves."""
+    def __init__(self, *a, **k): pass
+    def readfrom_mem(self, *a, **k): raise OSError("no device")
+    def writeto_mem(self, *a, **k): raise OSError("no device")
+
+
+class WDT:
+    def __init__(self, timeout=0): self.timeout = timeout
+    def feed(self): pass
+
+
+def install():
+    m = types.ModuleType('machine')
+    m.Pin = Pin; m.PWM = PWM; m.I2C = I2C; m.WDT = WDT
+    sys.modules['machine'] = m
+    sys.modules['network'] = types.ModuleType('network')
+    return m

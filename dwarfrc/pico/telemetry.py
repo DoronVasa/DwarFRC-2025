@@ -85,7 +85,10 @@ class Telemetry:
                 state.update(fn())
             except Exception as e:
                 state["provider_error"] = str(e)
-        values = {"free_mem": gc.mem_free()}
+        # gc.mem_free() is MicroPython-only; guarding it keeps the whole
+        # telemetry path runnable under CPython for host-side tests.
+        mem_free = getattr(gc, "mem_free", None)
+        values = {"free_mem": mem_free() if mem_free else None}
         for fn in self.providers:
             try:
                 values.update(fn())

@@ -43,7 +43,8 @@ class Robot:
         self.telemetry.attach(self.link)
         self.watchdog = LinkWatchdog()
         self.scheduler = scheduler_module.get_instance()
-        self.container = RobotContainer(self.scheduler, self.state)
+        self.container = RobotContainer(self.scheduler, self.state,
+                                        self.telemetry)
 
         self.wdt = None
         self.enabled = False          # effective state, after failsafe
@@ -83,10 +84,9 @@ class Robot:
                 "tx_err": self.link.tx_errors,
             },
             "battery_v": self.read_battery(),
-            "heading_deg": None,      # Phase 2: MAG3110
             "wdt_trips": self.watchdog.trip_count,
         })
-        t.add_provider(self.container.telemetry)
+        t.add_provider(self.container.telemetry_data)
         t.add_provider(self.scheduler.telemetry)
 
     def read_battery(self):
@@ -101,16 +101,13 @@ class Robot:
         for warning in constants.check_pwm_conflicts():
             self.telemetry.log("WARN", warning)
 
-        # Placeholder outputs so the failsafe and telemetry paths are
-        # observable before a real driver exists. Replace with TB6612Motor
-        # instances in Phase 2 - no other code needs to change.
-        from hal.motor import NullMotor
-        for name in constants.MOTORS:
-            NullMotor(name, constants.MOTOR_INVERTED.get(name, False))
+        # Builds the drivetrain (four TB6612 channels + the magnetometer),
+        # registers it with the scheduler, sets its default command, and
+        # binds the logical actions. Every motor is constructed stopped.
+        self.container.setup()
         Motor.stop_all()
-
-        # Subsystems get registered here in Phase 2. None exist yet, so
-        # the scheduler's subsystem list is legitimately empty.
+        self.telemetry.log("INFO", "%d motors, %d subsystems"
+                           % (len(Motor.all()), len(self.scheduler.subsystems)))
 
         if constants.HW_WDT_ENABLED:
             self.wdt = machine.WDT(timeout=constants.HW_WDT_TIMEOUT_MS)

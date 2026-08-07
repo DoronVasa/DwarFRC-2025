@@ -15,18 +15,15 @@ reboots.
 Two items are unresolved in hardware and worth confirming while the robot
 is on the bench rather than after it misbehaves.
 
-**PWM slice collision (blocking for Phase 2, not for this setup).**
-`GP2` (Right PWM A) and `GP18` (Left PWM A) are both PWM slice 1
-channel A on RP2350A, which means they share one compare register and
-cannot hold different duty cycles. Recommended fix is to move Right PWM A
-from GP2 to **GP5** (physical pin 7). If you rewire, change
-`RIGHT_DRIVER["pwm_a"]` in `pico/constants.py` to `5`. The firmware logs
-a `WARN` at every boot until this is resolved; that warning is expected
-right now and is the system working as intended.
+Both are now resolved: Right PWM A is on **GP5**, all four motor PWM
+pins are on distinct slices, and TB6612 STBY is tied to VCC. The boot log
+should be free of PWM warnings — if one appears, `constants.py` and the
+physical wiring have diverged.
 
-**TB6612 VCC rail.** Confirm the logic VCC pins go to the Pico's
-3V3(OUT) (physical pin 36), not to the 5V rail. VM (motor supply) at 5V
-is fine. See `docs/PROJECT_CONTEXT.md` § Power for why.
+**Motors will move from here on.** Everything in Phase 1 was safe by
+construction because no motor driver existed. That is no longer true.
+Put the robot on blocks with the wheels clear of the bench before the
+first enable.
 
 ---
 
@@ -213,6 +210,76 @@ chance to say anything.
 
 ---
 
+## 6b. Drivetrain bring-up
+
+Do this once, in order, with the robot **on blocks**. Each step sets a
+constant that the next step depends on.
+
+### 1. Wheel direction and assignment
+
+Enable with the sticks centred, then push the left stick fully forward
+and watch each wheel individually.
+
+- Any wheel spinning **backward** → flip its entry in
+  `constants.MOTOR_INVERTED`.
+- Any wheel responding to the **wrong corner** → the driver channel
+  mapping is off; check `constants.MOTORS` against the CSV.
+
+Confirm with a strafe: stick fully **left** should give front-left and
+back-right spinning backward, front-right and back-left forward. If
+forward works but strafe does not, the roller orientation is wrong — the
+top rollers should form an **X** when viewed from above, not a diamond.
+
+### 2. Heading sign
+
+Watch `heading_deg` in the telemetry grid and rotate the robot
+**counter-clockwise** by hand. It must go **up**. If it goes down, flip
+`MAG_HEADING_SIGN` in `constants.py`.
+
+### 3. Hard-iron calibration
+
+Hold **Share** and rotate the robot slowly through at least two full
+turns, then release. The log prints `MAG_HARD_IRON` and `MAG_SOFT_IRON`
+values — paste both into `constants.py` and redeploy.
+
+If it reports "calibration discarded", the robot did not turn far enough
+for the field vector to sweep a full circle. Turn further, more slowly.
+
+Do this **on the floor where you will actually drive**, not on a steel
+workbench, and re-run it if you move the magnetometer or add metal to the
+chassis.
+
+### 4. Field-oriented check
+
+Point the robot away from you, press **Options** to set forward, then
+rotate the robot 90° by hand and push the stick forward. It should still
+drive away from you, not sideways. If it drives the wrong way round, the
+heading sign from step 2 is still inverted.
+
+Press **Triangle** to toggle field-oriented off if you ever want plain
+robot-oriented driving; the telemetry grid shows which frame is live.
+
+### 5. Stiction floor (last, and worth the trouble)
+
+The left wheels are capped at ~36% duty by speed matching, which puts
+their whole usable range near the bottom of the motor's response. Without
+a stiction floor, small stick inputs produce nothing at all.
+
+For each motor: command progressively larger values and note the duty at
+which it *just* starts turning under the robot's own weight. Put that
+number in `constants.MOTOR_MIN_DUTY`. Typical N20 values are 0.10-0.25.
+Set it slightly **below** what you measured — too high makes the robot
+lurch off centre instead of easing away.
+
+### What "working" looks like
+
+Stick forward → the robot tracks straight, no curve. If it curves toward
+the right, the speed match is not doing its job: check that
+`MOTOR_FREE_RPM` matches the gearboxes actually installed, and that
+`speed_match` reads TRUE in telemetry.
+
+---
+
 ## 7. Troubleshooting
 
 **No beacon, but the Pico's serial shows WiFi up.**
@@ -240,6 +307,28 @@ right. If the Connection panel shows backend `pygame-joystick` instead of
 `sdl2-gamecontroller`, it fell back to raw indices — fix
 `fallback_axis_map` / `fallback_button_map` in `pc/input/bindings.json`
 and press **Ctrl+R** in the app to reload without restarting.
+
+**Robot curves instead of driving straight.**
+Speed matching is either off or wrong. Check `speed_match` in the
+telemetry grid, and confirm `MOTOR_FREE_RPM` reflects the gearboxes
+actually fitted. With 330 vs 120 RPM the left wheels should show a duty
+of roughly 0.36 when the right show 1.00 — if both read 1.00, matching is
+disabled.
+
+**Robot drives straight but will not strafe.**
+Mecanum roller orientation. Viewed from above, the top rollers must form
+an X. Two wheels swapped diagonally is the usual cause.
+
+**Heading drifts while driving, settles when stopped.**
+Current-dependent magnetic distortion from the motors. Calibration cannot
+fix this because it scales with throttle. Move the magnetometer further
+from the motors and their leads, or press **Options** to re-zero when it
+matters. Watch `mag_field` — large swings under throttle confirm it.
+
+**`mag_ok` FALSE and `mag_rejected` climbing.**
+The field magnitude is outside the sane window, so readings are being
+refused rather than trusted. Usually a steel bench or a magnet nearby.
+The robot falls back to robot-oriented drive on its own.
 
 **Pico keeps rebooting.**
 The hardware watchdog resets the board if the main loop stops feeding it
