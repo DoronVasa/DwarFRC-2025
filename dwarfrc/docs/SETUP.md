@@ -402,6 +402,42 @@ other channel on the same driver:
 - Fault stays with the **channel** → the TB6612 (or its output wiring).
 - Fault follows the **motor** → the motor, despite turning by hand.
 
+### Step 4 — a fault that resets on power-cycle is not a fault in the metal
+
+If the channel works on the **first** run after a power cycle and then
+misbehaves on every run after, stop looking at the wiring. Hardware
+faults do not heal on reboot and then re-break after exactly one use.
+Something is being left in a bad state by the previous run.
+
+Two tests separate the causes, and neither needs a soldering iron:
+
+```
+>>> mb.repeat('back_right', 3)     # three runs, no reboot between
+>>> mb.readback('back_right')      # commands each IN pin, reads the pad back
+>>> mb.spin_nopwm('back_right')    # both directions, PWM peripheral never used
+```
+
+`readback()` is the useful one for a stuck pin: `Pin.value()` on an
+output reads the *actual pad level*, so "commanded 0, reads 1" means
+something outside the Pico is holding the pin up — the one thing a
+continuity test cannot see.
+
+`spin_nopwm()` holds the PWM pin statically high instead of modulating
+it. The TB6612 does not care: a constant high is simply 100% duty. So it
+exercises the same H-bridge with three plain GPIOs and the PWM peripheral
+never initialised. **If both directions work here repeatably but
+`spin()` fails on its second run, the fault is the PWM peripheral or its
+state, not the wiring and not the chip.**
+
+Note `constants.check_pwm_neighbours()`, which lists channels whose PWM
+pin shares a PWM slice with one of its own direction pins. `back_right`
+is the only channel where the PWM pin shares a slice with **IN1** — and
+IN1 stuck high is exactly what produces "drives one way, brakes the
+other". That should be harmless in theory, since function select is
+per-pin. If `spin_nopwm()` is clean and `spin()` is not, it is worth
+moving Right PWM A to **GP8** or **GP14** (both on slices no other motor
+pin touches) and re-testing.
+
 ### A quick software cross-check
 
 Flip `MOTOR_INVERTED['back_right']` and redeploy. If the *working*

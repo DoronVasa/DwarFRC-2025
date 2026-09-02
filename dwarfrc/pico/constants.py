@@ -242,3 +242,32 @@ def check_pwm_conflicts():
             else:
                 claimed[slot] = label
     return conflicts
+
+
+def check_pwm_neighbours():
+    """Report motor channels whose PWM pin shares a PWM *slice* with one of
+    its own direction pins.
+
+    In theory this is harmless: a GPIO's function select is per-pin, so a
+    pin used as plain output is not affected by its slice neighbour being
+    used for PWM. In practice it puts two signals of the same channel on
+    one peripheral block, and it is the first thing worth ruling out if a
+    channel misbehaves in a way that follows the pin rather than the
+    hardware. Informational, not an error.
+    """
+    notes = []
+    drivers = dict((d["name"], d) for d in DRIVERS)
+    for motor, (driver_name, channel) in MOTORS.items():
+        drv = drivers[driver_name]
+        suffix = "a" if channel == "a" else "b"
+        pwm = drv["pwm_%s" % suffix]
+        for key in ("in1", "in2"):
+            other = drv["%s%s" % (suffix, key)]
+            if pwm_slice(pwm)[0] == pwm_slice(other)[0]:
+                notes.append(
+                    "%s: PWM GP%d (slice %d%s) shares a slice with %s GP%d "
+                    "(slice %d%s)" % (
+                        motor, pwm, pwm_slice(pwm)[0], pwm_slice(pwm)[1],
+                        key.upper(), other, pwm_slice(other)[0],
+                        pwm_slice(other)[1]))
+    return notes

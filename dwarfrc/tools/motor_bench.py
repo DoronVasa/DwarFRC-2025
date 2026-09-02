@@ -115,12 +115,104 @@ def levels(motor_name, dwell=6):
             label, "3.3V" if a else "0V", "3.3V" if b else "0V"))
         time.sleep(dwell)
 
-    in1.value(0)
-    in2.value(0)
-    pwm.duty_u16(0)
+    _release(pwm, in1, in2)
     print("\ndone - pins released low")
     print("If a pin reads 3.3V in EVERY state, it is stuck high. That is the")
     print("fault: a stuck-high IN pin means one direction short-brakes.")
+
+
+def _release(pwm, in1, in2):
+    """Return a channel to a known-safe state and free the PWM slice.
+
+    The deinit() matters. Without it the PWM object is left for the
+    garbage collector, whose finaliser disables the whole slice at some
+    arbitrary later moment - possibly in the middle of the *next* run.
+    That is a classic source of "works once after a reboot" behaviour.
+    """
+    try:
+        pwm.duty_u16(0)
+    except Exception:
+        pass
+    try:
+        pwm.deinit()
+    except Exception:
+        pass
+    in1.value(0)
+    in2.value(0)
+
+
+def readback(motor_name):
+    """Command each IN pin low and high, then read the pad back.
+
+    Pin.value() on an output reads the *actual pad level*, not what was
+    commanded. So if this reports "commanded 0, reads 1", the pin is being
+    held high by something outside the Pico - which is the one thing a
+    continuity test cannot see.
+    """
+    c = _channel(motor_name)
+    print("\n=== readback: %s ===" % motor_name)
+    results = {}
+    for label, gpio in (("IN1", c["in1"]), ("IN2", c["in2"])):
+        pin = Pin(gpio, Pin.OUT)
+        row = []
+        for want in (0, 1, 0):
+            pin.value(want)
+            time.sleep_ms(5)
+            got = pin.value()
+            row.append((want, got))
+        pin.value(0)
+        ok = all(w == g for w, g in row)
+        results[label] = ok
+        print("  %s GP%-2d (pin %-2s): %s   %s" % (
+            label, gpio, _phys(gpio),
+            " ".join("cmd%d->rd%d" % (w, g) for w, g in row),
+            "ok" if ok else "<<< PAD DOES NOT FOLLOW THE COMMAND"))
+    return results
+
+
+def spin_nopwm(motor_name, dwell=2.0, pause=1.0):
+    """Drive both directions with the PWM pin held statically HIGH.
+
+    This is the decisive test for PWM-peripheral involvement. The TB6612
+    does not need a modulated PWM input - a constant high is simply 100%
+    duty. So this exercises exactly the same H-bridge paths using nothing
+    but three plain GPIOs, with the PWM peripheral never initialised.
+
+    If both directions work here, repeatably, but spin() fails on its
+    second run, the fault is in the PWM peripheral or its interaction
+    with the neighbouring pin - not the wiring and not the driver chip.
+    """
+    c = _channel(motor_name)
+    print("\n=== %s WITHOUT the PWM peripheral (GP%d held static high) ===" % (
+        c["motor"], c["pwm"]))
+
+    pwm_pin = Pin(c["pwm"], Pin.OUT, value=0)
+    in1 = Pin(c["in1"], Pin.OUT, value=0)
+    in2 = Pin(c["in2"], Pin.OUT, value=0)
+    try:
+        for a, b, label in ((1, 0, "direction A (IN1 H / IN2 L)"),
+                            (0, 1, "direction B (IN1 L / IN2 H)")):
+            print("  %s ..." % label)
+            in1.value(a)
+            in2.value(b)
+            pwm_pin.value(1)
+            time.sleep(dwell)
+            pwm_pin.value(0)
+            time.sleep(pause)
+    finally:
+        pwm_pin.value(0)
+        in1.value(0)
+        in2.value(0)
+    print("  stopped")
+
+
+def repeat(motor_name, times=3, **kwargs):
+    """Run spin() several times in one go, to catch a first-run-only fault
+    without needing a reboot between attempts."""
+    for i in range(times):
+        print("\n----- run %d of %d -----" % (i + 1, times))
+        spin(motor_name, **kwargs)
+        time.sleep(1.0)
 
 
 def spin(motor_name, duty=1.0, dwell=2.0, pause=1.0):
@@ -155,9 +247,7 @@ def spin(motor_name, duty=1.0, dwell=2.0, pause=1.0):
             in2.value(1)          # brake between directions
             time.sleep(pause)
     finally:
-        pwm.duty_u16(0)
-        in1.value(0)
-        in2.value(0)
+        _release(pwm, in1, in2)
     print("  stopped")
 
 
