@@ -89,7 +89,7 @@ RIGHT_DRIVER = {
     "name": "right",
     "pwm_a": 5,
     "ain1": 4,
-    "ain2": 3,
+    "ain2": 6,
     "pwm_b": 13,
     "bin1": 11,
     "bin2": 12,
@@ -111,8 +111,8 @@ DRIVERS = (RIGHT_DRIVER, LEFT_DRIVER)
 MOTORS = {
     "front_left": ("left", "a"),
     "back_left": ("left", "b"),
-    "front_right": ("right", "b"),
-    "back_right": ("right", "a"),
+    "front_right": ("right", "a"),
+    "back_right": ("right", "b"),
 }
 
 # Per-motor inversion. On a mirrored drivebase one side is normally
@@ -124,7 +124,7 @@ MOTOR_INVERTED = {
     "front_left": False,
     "back_left": False,
     "front_right": False,
-    "back_right": True,
+    "back_right": False,
 }
 
 # Motor brake behaviour on stop(). True = short brake (both IN pins high),
@@ -139,10 +139,10 @@ MOTOR_BRAKE_ON_STOP = True
 # derived from - when the mismatched pair is replaced, set all four equal
 # (or flip SPEED_MATCH_ENABLED to False) and nothing else changes.
 MOTOR_FREE_RPM = {
-    "front_left": 120.0,
-    "back_left": 120.0,
-    "front_right": 330.0,
-    "back_right": 330.0,
+    "front_left": 500.0,
+    "back_left": 500.0,
+    "front_right": 500.0,
+    "back_right": 500.0,
 }
 
 # When True, every wheel is scaled to the speed of the SLOWEST wheel so
@@ -187,8 +187,8 @@ MAG_HEADING_OFFSET_DEG = 0.0     # mounting rotation of the sensor vs chassis
 # Produced by the in-robot calibration routine (hold the calibrate
 # binding and spin the robot slowly through two full turns); the values
 # it prints go here.
-MAG_HARD_IRON = {"x": 0.0, "y": 0.0}
-MAG_SOFT_IRON = {"x": 1.0, "y": 1.0}
+MAG_HARD_IRON = {"x": -448.0, "y": 853.0}
+MAG_SOFT_IRON = {"x": 0.926, "y": 1.0868}
 
 # Heading low-pass, applied to the unit vector so it is wrap-safe.
 # 1.0 = no filtering, lower = smoother and laggier.
