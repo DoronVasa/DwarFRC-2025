@@ -73,32 +73,39 @@ check("wrap_pi(-190deg) -> +170deg", near(math.degrees(wrap_pi(math.radians(-190
 check("wrap_pi(+540deg) -> +180deg", near(abs(math.degrees(wrap_pi(math.radians(540)))), 180, 1e-9))
 check("signed16 handles negatives", _signed16(0xFF,0xFF)==-1 and _signed16(0x7F,0xFF)==32767)
 
-print("\n== speed matching (330 RPM left vs 120 RPM right) ==")
+print("\n== speed matching (fast pair held back to the slow pair) ==")
 Motor._registry=[]
 motors = build_drive_motors()
 check("four motors built", len(motors)==4)
-check("right motors run at full scale (they are the slow pair)",
-      near(motors['front_right'].speed_scale,1.0) and near(motors['back_right'].speed_scale,1.0))
-check("left motors scaled to 120/330 = 0.364",
-      near(motors['front_left'].speed_scale, 120/330, 1e-9))
-fl, fr = motors['front_left'], motors['front_right']
+# Derived from constants, not hardcoded: which side is slow is a wiring
+# fact that can change, but the invariant never does.
+RPM = constants.MOTOR_FREE_RPM
+slowest = min(RPM.values())
+check("the slowest wheel runs at full scale",
+      all(near(motors[n].speed_scale, 1.0) for n in RPM if RPM[n] == slowest))
+check("every other wheel is scaled by slowest/its_own_rpm",
+      all(near(motors[n].speed_scale, slowest/RPM[n], 1e-9) for n in RPM))
+slow_name = min(RPM, key=lambda n: RPM[n])
+fast_name = max(RPM, key=lambda n: RPM[n])
+fl, fr = motors[fast_name], motors[slow_name]
 fl.set(1.0); fr.set(1.0)
-check("full command: left duty 0.364, right duty 1.0",
-      near(fl.duty(), 120/330, 1e-9) and near(fr.duty(), 1.0))
-left_rpm  = fl.duty()*constants.MOTOR_FREE_RPM['front_left']
-right_rpm = fr.duty()*constants.MOTOR_FREE_RPM['front_right']
-print("     -> left %.1f RPM, right %.1f RPM" % (left_rpm, right_rpm))
-check("both sides reach the SAME wheel RPM at full command",
-      near(left_rpm, right_rpm, 1e-6))
+check("fast wheel held back to %.3f duty, slow wheel at 1.0" % (slowest/RPM[fast_name]),
+      near(fl.duty(), slowest/RPM[fast_name], 1e-9) and near(fr.duty(), 1.0))
+fast_rpm = fl.duty()*RPM[fast_name]
+slow_rpm = fr.duty()*RPM[slow_name]
+print("     -> %s %.1f RPM, %s %.1f RPM" % (fast_name, fast_rpm, slow_name, slow_rpm))
+check("every wheel reaches the SAME ground RPM at full command",
+      near(fast_rpm, slow_rpm, 1e-6))
 fl.set(0.5); fr.set(0.5)
-check("and at half command", near(fl.duty()*330, fr.duty()*120, 1e-6))
+check("and at half command",
+      near(fl.duty()*RPM[fast_name], fr.duty()*RPM[slow_name], 1e-6))
 fl.set(-0.5)
 check("sign preserved through the scaling", fl.duty() < 0)
 fl.set(0.0)
 check("zero command -> zero duty", fl.duty()==0.0)
 
 print("\n== stiction feedforward ==")
-m = TB6612Motor("t", 5,4,3, speed_scale=120/330, min_duty=0.18)
+m = TB6612Motor("t", 5,4,3, speed_scale=120.0/330.0, min_duty=0.18)
 check("zero stays zero (no floor applied to a stopped motor)", m.duty_for(0.0)==0.0)
 check("smallest non-zero command lands just above the stiction floor",
       m.duty_for(0.001) > 0.18 and m.duty_for(0.001) < 0.19)

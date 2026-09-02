@@ -112,6 +112,12 @@ class Robot:
         if constants.HW_WDT_ENABLED:
             self.wdt = machine.WDT(timeout=constants.HW_WDT_TIMEOUT_MS)
             self.telemetry.log("INFO", "hw wdt armed %dms" % constants.HW_WDT_TIMEOUT_MS)
+        else:
+            # Convenient on the bench, but it removes the last line of
+            # defence against an outright firmware hang. Say so out loud
+            # rather than letting it be forgotten in constants.py.
+            self.telemetry.log("WARN", "hardware watchdog DISABLED - bench mode. "
+                                       "Re-enable before driving unattended.")
 
     # ------------------------------------------------------- safety path
     def enforce_safe_state(self):

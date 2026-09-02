@@ -238,7 +238,7 @@ Watch `heading_deg` in the telemetry grid and rotate the robot
 
 ### 3. Hard-iron calibration
 
-Hold **Share** and rotate the robot slowly through at least two full
+Hold **Create** (the small button to the LEFT of the touchpad — the DS4 called it Share; the DualSense does not label it at all) and rotate the robot slowly through at least two full
 turns, then release. The log prints `MAG_HARD_IRON` and `MAG_SOFT_IRON`
 values — paste both into `constants.py` and redeploy.
 
@@ -251,7 +251,7 @@ chassis.
 
 ### 4. Field-oriented check
 
-Point the robot away from you, press **Options** to set forward, then
+Point the robot away from you, press **Options** (the small button to the RIGHT of the touchpad) to set forward, then
 rotate the robot 90° by hand and push the stick forward. It should still
 drive away from you, not sideways. If it drives the wrong way round, the
 heading sign from step 2 is still inverted.
@@ -308,6 +308,12 @@ right. If the Connection panel shows backend `pygame-joystick` instead of
 `fallback_axis_map` / `fallback_button_map` in `pc/input/bindings.json`
 and press **Ctrl+R** in the app to reload without restarting.
 
+**One motor only turns one way, and reads 0V in the other direction.**
+0V across the motor is what a **short brake** looks like, and a TB6612
+short-brakes whenever both IN pins are high. So the likely fault is that
+one IN pin never actually goes low. Use `tools/motor_bench.py` — see
+"A motor that only turns one way" below.
+
 **Robot curves instead of driving straight.**
 Speed matching is either off or wrong. Check `speed_match` in the
 telemetry grid, and confirm `MOTOR_FREE_RPM` reflects the gearboxes
@@ -338,6 +344,71 @@ it at the REPL. See the note in step 3.
 **`ImportError: no module named 'comms'` on the Pico.**
 The directories did not copy. Run `mpremote connect COM5 fs ls :comms`
 and re-copy the tree.
+
+---
+
+## 7b. A motor that only turns one way
+
+The decisive question is whether the Pico is driving both IN pins, so
+work outward from the pin and stop as soon as a step fails.
+
+`tools/motor_bench.py` drives one channel directly — no scheduler, no
+watchdog, no inversion, no speed matching:
+
+```bash
+mpremote connect COM5 fs cp tools/motor_bench.py :
+mpremote connect COM5 repl
+>>> import motor_bench as mb
+>>> mb.pins()                     # confirm the pin map matches the wiring
+>>> mb.levels('back_right')       # steps IN1/IN2, PWM off, 6s per state
+>>> mb.spin('back_right')         # full duty both directions
+```
+
+### Step 1 — does the Pico toggle both IN pins?
+
+Run `mb.levels(...)` and probe the two header pins against GND. For
+`back_right` those are **pin 6 (GP4 = IN1)** and **pin 5 (GP3 = IN2)**.
+Across the four states each pin must read 3.3V twice and 0V twice.
+
+- **A pin reads 3.3V in every state** → that is the fault. A stuck-high
+  IN pin gives exactly your symptom: the direction that wants it low
+  becomes IN1=H + IN2=H, which is a short brake, which is 0V across the
+  motor. Look for a solder bridge to 3V3 near that pin.
+- **Both toggle correctly** → the Pico and the firmware are fine.
+  Continue to step 2.
+
+### Step 2 — does the toggle reach the driver?
+
+Same test, but probe the TB6612's own **IN A1 / IN A2 pads** instead of
+the header. If the header toggles and the pad does not, the fault is in
+between.
+
+Worth knowing: **a continuity test cannot find this.** Continuity proves
+the wire connects the two points; it says nothing about whether that node
+is *also* shorted to something else. With the board powered off, measure
+resistance from the IN pad to 3V3 and to GND — a healthy TB6612 input is
+high-impedance to both. A few hundred ohms to 3V3 is your bridge.
+
+### Step 3 — is it the driver chip or the motor?
+
+If both IN pads toggle correctly and the output still will not drive both
+ways, one half-bridge is likely damaged. Move the motor's leads to the
+other channel on the same driver:
+
+```
+>>> mb.swap_test('back_right', 'front_right')
+```
+
+- Fault stays with the **channel** → the TB6612 (or its output wiring).
+- Fault follows the **motor** → the motor, despite turning by hand.
+
+### A quick software cross-check
+
+Flip `MOTOR_INVERTED['back_right']` and redeploy. If the *working*
+direction flips but it still only turns one way, the firmware is
+commanding both directions correctly and the fault is downstream — which
+rules out software without touching a probe. If nothing changes at all,
+the new constants did not reach the Pico.
 
 ---
 

@@ -31,8 +31,8 @@ DEFAULTS = {
     },
     "fallback_button_map": {
         "cross": 0, "circle": 1, "square": 2, "triangle": 3,
-        "share": 4, "ps": 5, "options": 6, "l3": 7, "r3": 8,
-        "l1": 9, "r1": 10, "touchpad": 15,
+        "create": 4, "ps": 5, "options": 6, "l3": 7, "r3": 8,
+        "l1": 9, "r1": 10, "touchpad": 20,
     },
 }
 

@@ -18,10 +18,15 @@ bindings ever sees a button index.
 
 import pygame
 
+# Physical button names. The DualSense has no button labelled "Share" -
+# that was the DS4's name for it. On a DualSense it is "Create", the small
+# button to the LEFT of the touchpad; "Options" is the small button to the
+# RIGHT. SDL still reports Create as its BACK button, so "share" stays as
+# an accepted alias and old bindings keep working.
 BUTTONS = (
     "cross", "circle", "square", "triangle",
     "l1", "r1", "l2_button", "r2_button",
-    "share", "options", "ps", "touchpad",
+    "create", "share", "options", "ps", "touchpad", "misc1",
     "l3", "r3",
     "dpad_up", "dpad_down", "dpad_left", "dpad_right",
 )
@@ -29,12 +34,14 @@ BUTTONS = (
 AXES = ("left_x", "left_y", "right_x", "right_y", "l2", "r2")
 
 # SDL GameController button constants -> our names.
+# SDL_GameControllerButton order. Note 15 is MISC1, not the touchpad -
+# SDL_CONTROLLER_BUTTON_TOUCHPAD is 20, with the four paddles at 16-19.
 _SDL_BUTTON_NAMES = {
     0: "cross", 1: "circle", 2: "square", 3: "triangle",
-    4: "share", 5: "ps", 6: "options", 7: "l3", 8: "r3",
+    4: "create", 5: "ps", 6: "options", 7: "l3", 8: "r3",
     9: "l1", 10: "r1",
     11: "dpad_up", 12: "dpad_down", 13: "dpad_left", 14: "dpad_right",
-    15: "touchpad",
+    15: "misc1", 20: "touchpad",
 }
 
 # SDL GameController axis constants -> our names.
@@ -156,6 +163,7 @@ class ControllerReader:
                 pass
         buttons["l2_button"] = axes["l2"] > 0.5
         buttons["r2_button"] = axes["r2"] > 0.5
+        buttons["share"] = buttons["create"]      # DS4-era alias
         return axes, buttons
 
     def _read_joystick(self):
@@ -190,6 +198,7 @@ class ControllerReader:
 
         buttons["l2_button"] = axes["l2"] > 0.5
         buttons["r2_button"] = axes["r2"] > 0.5
+        buttons["share"] = buttons["create"]      # DS4-era alias
         return axes, buttons
 
     def close(self):

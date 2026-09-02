@@ -51,7 +51,7 @@ WATCHDOG_TIMEOUT_MS = 250
 # exists only to recover from an outright firmware hang, never as the
 # primary safety mechanism. Motors default off at boot, so a reset is safe.
 HW_WDT_TIMEOUT_MS = 1500
-HW_WDT_ENABLED = True            # set False while debugging at the REPL
+HW_WDT_ENABLED = False            # set False while debugging at the REPL
 
 # --------------------------------------------------------------- logging
 LOG_QUEUE_MAX = 64               # drop-oldest beyond this
@@ -123,7 +123,7 @@ MOTORS = {
 MOTOR_INVERTED = {
     "front_left": False,
     "back_left": False,
-    "front_right": True,
+    "front_right": False,
     "back_right": True,
 }
 
@@ -139,10 +139,10 @@ MOTOR_BRAKE_ON_STOP = True
 # derived from - when the mismatched pair is replaced, set all four equal
 # (or flip SPEED_MATCH_ENABLED to False) and nothing else changes.
 MOTOR_FREE_RPM = {
-    "front_left": 330.0,
-    "back_left": 330.0,
-    "front_right": 120.0,
-    "back_right": 120.0,
+    "front_left": 120.0,
+    "back_left": 120.0,
+    "front_right": 330.0,
+    "back_right": 330.0,
 }
 
 # When True, every wheel is scaled to the speed of the SLOWEST wheel so
