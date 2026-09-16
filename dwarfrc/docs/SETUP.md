@@ -309,10 +309,13 @@ right. If the Connection panel shows backend `pygame-joystick` instead of
 and press **Ctrl+R** in the app to reload without restarting.
 
 **One motor only turns one way, and reads 0V in the other direction.**
-0V across the motor is what a **short brake** looks like, and a TB6612
-short-brakes whenever both IN pins are high. So the likely fault is that
-one IN pin never actually goes low. Use `tools/motor_bench.py` — see
-"A motor that only turns one way" below.
+0V across the motor is a *state*, not an absence of one: a TB6612 reads
+0V when both IN pins are high (short brake) or both are low (coast). So
+one IN pin is stuck. **Check what that wire is physically landed on
+first** — physical pins 3, 8, 13, 18, 23, 28, 33 and 38 are GND, and an
+IN wire on any of them is tied low forever. That is exactly this bug, and
+it cost two needlessly replaced TB6612s. Then use `tools/motor_bench.py`
+— see §7b.
 
 **Robot curves instead of driving straight.**
 Speed matching is either off or wrong. Check `speed_match` in the
@@ -399,8 +402,16 @@ other channel on the same driver:
 >>> mb.swap_test('back_right', 'front_right')
 ```
 
-- Fault stays with the **channel** → the TB6612 (or its output wiring).
 - Fault follows the **motor** → the motor, despite turning by hand.
+- Fault stays with the **channel** → the channel. That means the driver
+  chip **or its wiring**, and wiring is far more likely.
+  **Do not replace the chip yet.** In the one real occurrence of this,
+  the chip was fine twice over and the actual fault was an IN wire landed
+  on physical pin 3, which is a GND pin. Before desoldering anything:
+  recount the physical pin each IN wire lands on against
+  `docs/hardware/pinout.csv`, and with the board powered off measure the
+  IN pad's resistance to both GND and 3V3. A few ohms to either is your
+  answer. See `ARCHITECTURE.md` §13.
 
 ### Step 4 — a fault that resets on power-cycle is not a fault in the metal
 

@@ -1,6 +1,8 @@
 # Architecture
 
-Status: **reviewed and accepted (2026-08); Phases 1 and 2 implemented**. The
+Status: **Phases 1-2 implemented and working; hardware being rewired (rev 2026-09)**.
+The firmware in `pico/` matches the OLD wiring. §14 lists what must change
+for the new pinout. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
 left to drift — see `ROADMAP.md` for what's built vs. planned.
@@ -522,3 +524,96 @@ robot-specific mechanisms into it would blur exactly the boundary the
 project is trying to keep. The constraint that actually matters —
 `comms/` never touching mechanism code — is unchanged and still enforced
 by the host test suite. README updated to match.
+
+
+## 13. Postmortem — "the motor that only turned one way"
+
+Worth reading before debugging any motor channel, because the failure
+mode was convincing and the diagnosis path had a hole in it.
+
+### Symptom
+
+`back_right` drove forward normally and did nothing in reverse. A
+multimeter showed **0V across the motor** in the dead direction. The
+motor turned freely by hand. Continuity from Pico to driver checked out
+repeatedly.
+
+### Actual cause
+
+`IN A2` was wired to **physical pin 3**, which on a Pico 2 W is a **GND
+pin**, not a GPIO. The input was therefore tied low permanently.
+
+Trace it: forward is IN1=H, IN2=L, which works fine because IN2 is
+supposed to be low. Reverse wants IN1=L, IN2=H — but IN2 is strapped to
+ground, so you get IN1=L + IN2=L, which is coast. Coast reads 0V across
+the motor. One motor, one wrong pin, and it looks exactly like a dead
+H-bridge.
+
+The fix was moving that wire to a real GPIO. Two TB6612s were replaced
+before this was found.
+
+### Why the debugging went wrong
+
+- **The 0V reading was read as "nothing is happening".** On a TB6612,
+  0V across the motor is a *state* — coast (L/L) or short brake (H/H) —
+  not an absence of one. Both are what a stuck IN pin produces.
+- **Continuity cannot find this.** Continuity proves the wire reaches the
+  driver. It says nothing about what else that node touches. A wire to a
+  GND pin passes continuity perfectly.
+- **"Fault follows the channel" was assumed to mean a bad chip.** It
+  means a bad *channel*, and a channel includes its wiring. The
+  instruction that drew that conclusion (SETUP §7b step 3) was wrong to
+  jump straight to the chip.
+- **A stale documentation error propagated.** The very first
+  `PROJECT_CONTEXT.md` flagged "physical pin 3 is a GND pin" as an open
+  question. It was later declared a transcription error and closed — but
+  the physical wire really was on pin 3 the whole time.
+
+### Rules adopted
+
+1. **Physical pin numbers are first-class.** The pinout CSV leads with
+   `physical_pin`, and GND/power pins are called out explicitly.
+2. **0V across a motor is a diagnosis, not a dead end.** It means L/L or
+   H/H on the IN pins. Go read the IN pins.
+3. **Probe the pad, not the pin, and measure to 3V3 and GND, not just
+   for continuity.** `motor_bench.readback()` exists for this: it
+   commands each IN pin and reads the actual pad level back, which
+   catches a pin held by something outside the Pico.
+4. **Suspect wiring before silicon.** Replacing a part is the expensive
+   hypothesis; test it last.
+
+### Still unexplained
+
+One observation was never accounted for: after a power cycle the channel
+worked correctly **exactly once**, then reverted until the next reboot.
+A hard strap to ground does not explain that, and no mechanism was ever
+confirmed. It may have been a marginal joint alongside the wiring error.
+If anything like it reappears on the rewired robot, do not assume it is
+the same bug — it is a separate, unsolved one.
+
+## 14. What the rewire (rev 2026-09) changes in firmware
+
+`docs/hardware/pinout.csv` rev 2026-09 is the target. The firmware has
+**not** been updated for it. In order:
+
+1. **`constants.py` pin numbers** — every motor PWM pin moved. The
+   drivetrain PWM pins are now GP2/GP3/GP4/GP5.
+2. **Direction pins move to an MCP23017 I2C expander.** This is the
+   significant change. `TB6612Motor` currently constructs
+   `Pin(in1)`/`Pin(in2)` directly; it needs to accept an output-bit
+   abstraction so a direction bit can live either on a native Pin or on
+   an expander port. The PWM path does not change.
+   Safety note that makes this acceptable: **PWM=0 short-brakes a TB6612
+   channel regardless of its IN pins**, so `Motor.stop()` and the whole
+   failsafe path stay entirely on Pico-native pins and keep working even
+   if the I2C bus dies.
+3. **New subsystems** — intake, straightinator, elevator, gripper arm,
+   plus the RSL and status LED. None exist yet.
+4. **Servo support** — no servo HAL exists. The two elevator servos are
+   continuous-rotation (so they take a *speed*, not an angle) while the
+   arm servo is a positional 9g (which takes an angle). They should not
+   share one class.
+5. **`MOTORS` grows past the drivetrain.** `constants.MOTORS` is
+   currently drivetrain-only and is consumed by `build_drive_motors()`;
+   splitting drivetrain from mechanism motors is cleaner than one flat
+   dict.

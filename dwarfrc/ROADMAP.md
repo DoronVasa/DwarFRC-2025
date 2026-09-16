@@ -1,11 +1,15 @@
 # Roadmap
 
-## Status: Phase 2 (drivetrain) complete (2026-08). Not yet driven on hardware.
+## Status: Phases 1-2 working on hardware. Robot being rewired (rev 2026-09).
 
-The mecanum drivetrain, TB6612 driver, MAG3110 heading and field-oriented
-control are written and pass host-side tests. Nothing has been run on the
-robot yet — `docs/SETUP.md` §6b is the bring-up procedure that must come
-before the first enable.
+The driver station, link, failsafe and mecanum drivetrain all run on the
+real robot. Bring-up step 1 (wheel directions) is done — the motor that
+"only turned one way" was a wire on a GND pin, see `ARCHITECTURE.md` §13.
+
+**The robot is now being rewired to rev 2026-09**, which adds the intake,
+straightinator, elevator, gripper arm and status LEDs. The firmware in
+`pico/` still matches the OLD wiring and will not run correctly on the new
+harness until Phase 3 lands. `docs/hardware/pinout.csv` is the target.
 
 ## Resolved before implementation
 
@@ -121,7 +125,45 @@ on magnitude instead of elapsed time, and the Qt always-on-top flag name.
 - [ ] Measure and set `MOTOR_MIN_DUTY` per motor.
 - [ ] Run the §6 smoke test against real hardware (still never done).
 
-## Phase 3 — candidates (not scoped)
+## Phase 3 — rewire + mechanisms (NEXT, not started)
+
+Do these in order; each depends on the one before.
+
+- [ ] **`constants.py` for rev 2026-09.** Every motor PWM pin moved.
+      Drivetrain PWM is now GP2/GP3/GP4/GP5.
+- [ ] **MCP23017 driver + direction-bit abstraction.** All 14 motor
+      direction pins live on the expander. `TB6612Motor` builds
+      `Pin(in1)`/`Pin(in2)` directly today; it needs to take an
+      output-bit object so a bit can be native or expander-backed. The
+      PWM path is unchanged, and `stop()` stays native-only because
+      PWM=0 short-brakes regardless of the IN pins.
+- [ ] **Servo HAL.** Two kinds, and they should not share a class: the
+      elevator's TK320MGs are continuous-rotation (take a *speed*), the
+      arm's 9g is positional (takes an *angle*).
+- [ ] **Split `constants.MOTORS`** into drivetrain and mechanism groups;
+      `build_drive_motors()` currently assumes it is drivetrain-only.
+- [ ] Redo `docs/SETUP.md` §6b bring-up for the new harness, then the
+      remaining unfinished items: `MOTOR_INVERTED` verification for all
+      four wheels, `MAG_HEADING_SIGN`, hard-iron calibration,
+      `MOTOR_MIN_DUTY`.
+- [ ] **Subsystems**, roughly in order of usefulness: Intake,
+      Straightinator, Coral Cradle (photoresistor → "coral present"),
+      Elevator (encoder + INA226 current limits), Roller Gripper Arm.
+- [ ] **RSL** — solid when disabled, 1Hz blink when enabled, in sync with
+      the Pico's onboard LED. Must be driven from the same state the
+      failsafe uses, not a separate flag.
+- [ ] **RGB status LED** — robot state by colour.
+- [ ] **INA226** pack voltage into telemetry (replaces the never-wired
+      battery divider; `BATTERY_ADC_PIN` can go).
+
+### Hardware risks carried into Phase 3
+
+- [ ] **BEC current headroom.** 7 motors + 3 servos on one ESC BEC.
+      Measure stall current; a browning-out BEC resets the Pico.
+- [ ] Elevator travel limits depend on current sensing. Until that works,
+      the elevator can drive itself into its own end stops.
+
+## Phase 4 — candidates (not scoped)
 
 - [ ] Encoders. Everything about the speed matching is open-loop and
       assumes duty ∝ RPM. Encoders would replace the whole compensation

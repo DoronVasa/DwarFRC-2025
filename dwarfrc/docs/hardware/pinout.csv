@@ -1,30 +1,108 @@
-signal,physical_pin,gpio,pwm_slice_channel,status,notes
-I2C0 SDA,1,GP0,,confirmed,"MAG3110 SDA"
-I2C0 SCL,2,GP1,,confirmed,"MAG3110 SCL"
-Right TB6612FNG - IN A2,5,GP3,,confirmed,"Back right, direction"
-Right TB6612FNG - IN A1,6,GP4,,confirmed,"Back right, direction"
-Right TB6612FNG - PWM A,7,GP5,2B,confirmed,"Back right, speed. Moved from GP2 to clear a slice collision"
-Right TB6612FNG - IN B1,15,GP11,,confirmed,"Front right, direction"
-Right TB6612FNG - IN B2,16,GP12,,confirmed,"Front right, direction"
-Right TB6612FNG - PWM B,17,GP13,6B,confirmed,"Front right, speed"
-Left TB6612FNG - PWM A,24,GP18,1A,confirmed,"Front left, speed"
-Left TB6612FNG - IN A2,25,GP19,,confirmed,"Front left, direction"
-Left TB6612FNG - IN A1,26,GP20,,confirmed,"Front left, direction"
-Left TB6612FNG - IN B1,27,GP21,,confirmed,"Back left, direction"
-Left TB6612FNG - IN B2,29,GP22,,confirmed,"Back left, direction"
-Left TB6612FNG - PWM B,31,GP26,5A,confirmed,"Back left, speed. Also ADC0, unused"
-MAG3110 INT,34,GP28,,confirmed,"Data-ready interrupt; firmware polls instead"
-Both TB6612FNG - STBY,36,3V3(OUT),,confirmed,"Tied to 3V3(OUT) - no software standby"
+signal,physical_pin,gpio,type,pwm_slice,notes
+# ============================================================================
+# DwarFRC pinout - rev 2026-09 (FULL REWIRE). Supersedes all earlier revisions.
+# physical_pin is the number ON THE BOARD, counting from the USB end:
+#   pin 1 is top-left with USB up. Odd pins down the left, even down the right.
+# ALWAYS wire by physical_pin AND verify GPIO. See the GND warning at the end.
+# ============================================================================
 ,,,,,
-# Rev 2026-08 - supersedes all earlier revisions. Source: DwarFRC_Robot_Pinout Sheet1.
-"# PWM slices on RP2350A (GPIO0-29): slice = (gpio // 2) % 8, channel = gpio % 2."
-"# Motor PWM pins are 2B / 6B / 1A / 5A - four distinct slices, no shared compare registers."
+# ---- I2C bus (3 devices share it) -----------------------------------------
+I2C0 SDA,1,GP0,i2c,,"MAG3110 0x0E + INA226 0x40 + MCP23017 0x20. Needs a 4.7k pullup to 3V3."
+I2C0 SCL,2,GP1,i2c,,"Same bus. Needs a 4.7k pullup to 3V3."
 ,,,,,
-# Motor to driver-channel mapping
-# Back right  = Right TB6612FNG channel A
-# Front right = Right TB6612FNG channel B
-# Front left  = Left  TB6612FNG channel A
-# Back left   = Left  TB6612FNG channel B
+# ---- Drivetrain PWM (20 kHz) ----------------------------------------------
+Front Left PWM,4,GP2,pwm,1A,"LEFT TB6612 - PWMA"
+Front Right PWM,5,GP3,pwm,1B,"RIGHT TB6612 - PWMA"
+Back Left PWM,6,GP4,pwm,2A,"LEFT TB6612 - PWMB"
+Back Right PWM,7,GP5,pwm,2B,"RIGHT TB6612 - PWMB"
 ,,,,,
-# Free GPIOs: GP2 GP6 GP7 GP8 GP9 GP10 GP14 GP15 GP16 GP17 GP27
-# GP23/24/25/29 are reserved by the CYW43 radio on Pico 2 W - do not use.
+# ---- Mechanism motor PWM (20 kHz) -----------------------------------------
+Intake PWM,9,GP6,pwm,3A,"MECH TB6612 - PWMA"
+Straightinator PWM,10,GP7,pwm,3B,"MECH TB6612 - PWMB"
+Gripper Roller PWM,11,GP8,pwm,4A,"GRIPPER TB6612 - PWMA. Channel B unused."
+,,,,,
+# ---- Servos (50 Hz) -------------------------------------------------------
+Arm Angle Servo,14,GP10,pwm,5A,"TowerPro 9g. Signal only - power from the 5V BEC, common GND."
+Elevator Servo L,19,GP14,pwm,7A,"TK320MG continuous rotation. Signal only."
+Elevator Servo R,20,GP15,pwm,7B,"TK320MG continuous rotation. Signal only."
+,,,,,
+# ---- Status LEDs ----------------------------------------------------------
+RGB Red,16,GP12,pwm,6A,"1 kHz for brightness mixing. Resistor per leg."
+RGB Green,17,GP13,pwm,6B,"1 kHz"
+RGB Blue,21,GP16,pwm,0A,"1 kHz"
+RSL,22,GP17,digital,,"Robot Safety Light. Solid when disabled, 1Hz blink when enabled."
+,,,,,
+# ---- Sensors --------------------------------------------------------------
+Elevator Encoder A,24,GP18,digital,,"Mouse scroll wheel quadrature. Enable the internal pullup."
+Elevator Encoder B,25,GP19,digital,,"Quadrature - B leading or lagging A gives direction."
+Coral Cradle Photoresistor,31,GP26,adc,,"ADC0. LDR to 3V3, 10k to GND, junction here. Coral blocks light -> reading drops."
+,,,,,
+# ---- Spare ----------------------------------------------------------------
+SPARE,12,GP9,,4B,"Shares PWM slice 4 with GP8 - safe as digital, do NOT PWM at another frequency."
+SPARE,15,GP11,,5B,"Shares slice 5 with the arm servo - safe as digital."
+SPARE,26,GP20,,2A,"Free"
+SPARE,27,GP21,,2B,"Free"
+SPARE,29,GP22,,3A,"Free"
+SPARE,32,GP27,adc,5B,"ADC1 - free"
+SPARE,34,GP28,adc,6A,"ADC2 - free"
+,,,,,
+# ============================================================================
+# MCP23017 I2C GPIO EXPANDER - all 14 motor DIRECTION pins live here.
+# Address 0x20 (A0/A1/A2 to GND). RESET to 3V3. VDD to 3V3, NOT 5V.
+# Direction pins are pure digital and change rarely, so I2C latency is a
+# non-issue; speed control stays on the Pico's own PWM pins. Critically,
+# PWM=0 short-brakes a TB6612 channel regardless of its IN pins, so the
+# failsafe still works entirely on Pico-native pins even if I2C dies.
+# ============================================================================
+MCP23017 GPA0,,,expander,,"Front Left  AIN1  (LEFT TB6612)"
+MCP23017 GPA1,,,expander,,"Front Left  AIN2"
+MCP23017 GPA2,,,expander,,"Back Left   BIN1  (LEFT TB6612)"
+MCP23017 GPA3,,,expander,,"Back Left   BIN2"
+MCP23017 GPA4,,,expander,,"Front Right AIN1  (RIGHT TB6612)"
+MCP23017 GPA5,,,expander,,"Front Right AIN2"
+MCP23017 GPA6,,,expander,,"Back Right  BIN1  (RIGHT TB6612)"
+MCP23017 GPA7,,,expander,,"Back Right  BIN2"
+MCP23017 GPB0,,,expander,,"Intake         AIN1 (MECH TB6612)"
+MCP23017 GPB1,,,expander,,"Intake         AIN2"
+MCP23017 GPB2,,,expander,,"Straightinator BIN1 (MECH TB6612)"
+MCP23017 GPB3,,,expander,,"Straightinator BIN2"
+MCP23017 GPB4,,,expander,,"Gripper Roller AIN1 (GRIPPER TB6612)"
+MCP23017 GPB5,,,expander,,"Gripper Roller AIN2"
+MCP23017 GPB6,,,expander,,"spare"
+MCP23017 GPB7,,,expander,,"spare"
+,,,,,
+# ============================================================================
+# POWER
+# 2S LiPo (7.4V nom / 8.4V full)
+#   -> ESC BEC 5V rail -> Pico VSYS (physical pin 39)
+#   -> ESC BEC 5V rail -> all four TB6612 VM, and all three servos
+#   -> battery + direct -> INA226 VBUS (pack voltage telemetry)
+#
+# Feed 5V into VSYS (pin 39), NEVER VBUS (pin 40). The Pico has a schottky
+# from VBUS to VSYS, so feeding VSYS is the documented way to power it while
+# USB is also connected - which you need for serial debugging.
+#
+# TB6612 VCC (logic) -> Pico 3V3(OUT), physical pin 36. NOT 5V.
+# TB6612 STBY        -> 3V3(OUT) as well (permanently out of standby).
+# TB6612 VM          -> 5V BEC rail. The N20s are 5V parts; 2S direct would
+#                       overspeed them.
+# MCP23017 / MAG3110 / INA226 VDD -> 3V3.
+# GND: every board's ground MUST tie back to a Pico GND pin
+#      (3, 8, 13, 18, 23, 28, 33, 38). Servos especially - a servo grounding
+#      only through the BEC will jitter.
+,,,,,
+# BEC CURRENT WARNING: 7 motors + 3 servos on one ESC BEC is a lot. Most BECs
+# deliver 1.5-3A. Two TK320MG under load plus a stalled N20 can exceed that,
+# and a BEC browning out takes the Pico with it. Measure stall current before
+# trusting it; a separate UBEC for the servos is the safe move.
+,,,,,
+# ============================================================================
+# *** GND WARNING - THIS IS THE BUG THAT COST A WHOLE DEBUG SESSION ***
+# Physical pins 3, 8, 13, 18, 23, 28, 33 and 38 are GROUND. They are not
+# GPIOs. Wiring a TB6612 IN pin to one of them ties that input LOW forever,
+# so the motor drives one way and sits dead the other - reading 0V across
+# the motor, which looks exactly like a blown driver chip.
+# In the previous build, IN A2 was landed on physical pin 3 (GND). Two
+# TB6612s were replaced before the real cause was found.
+# COUNT PINS ON THE BOARD BEFORE SOLDERING. See ARCHITECTURE.md S13.
+# ============================================================================

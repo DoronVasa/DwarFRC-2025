@@ -7,99 +7,93 @@ goals, and constraints — read it before making architecture decisions.
 
 ## Hardware
 
-- Footprint: 4.66in x 5.33in, roughly 1kg total weight.
-- Brain: Raspberry Pi Pico 2 W (RP2350).
-- Drivebase: 4x DC motors, mecanum drive, via 2x TB6612FNG dual H-bridge
-  drivers (one driver per side, independent left/right control).
-- Sensor: MAG3110 magnetometer, I2C.
-- No manipulator hardware yet (no arm/elevator/etc.) — will be added later.
-  The architecture must scale to a dozen+ additional motors/mechanisms and
-  support synchronized multi-mechanism trajectories (e.g. elevator + arm
-  moving together) without a rewrite.
-- Fully teleoperated. No autonomous logic, ever, in this project's scope.
+Rev 2026-09. **`docs/hardware/pinout.csv` is the source of truth for pin
+numbers** — this section is a summary and can drift.
 
-Full pin-level detail lives in `docs/hardware/pinout.csv` (copied from the
-project's pinout spreadsheet) — treat that file, not this doc, as the
-source of truth for exact pin numbers. Summary:
+- Footprint: 4.66in x 5.33in, roughly 1kg.
+- Brain: Raspberry Pi Pico 2 W (RP2350A). 26 usable GPIO
+  (GP0-GP22, GP26-GP28); GP23/24/25/29 belong to the CYW43 radio.
+- Fully teleoperated. No autonomous logic, ever.
 
-| Signal | GPIO | Notes |
+### Mechanisms
+
+| Mechanism | Actuation | Sensing |
 |---|---|---|
-| I2C0 SDA | GP0 | MAG3110 |
-| I2C0 SCL | GP1 | MAG3110 |
-| MAG3110 INT | GP28 | Data-ready interrupt, unused for now |
-| Right TB6612FNG — PWM A | GP2 | Phys pin 4. ⚠ slice collision, see below |
-| Right TB6612FNG — in A2 | GP3 | Phys pin 5 |
-| Right TB6612FNG — in A1 | GP4 | Phys pin 6 |
-| Right TB6612FNG — in B1 | GP11 | |
-| Right TB6612FNG — in B2 | GP12 | |
-| Right TB6612FNG — PWM B | GP13 | |
-| Left TB6612FNG — PWM A | GP18 | |
-| Left TB6612FNG — in A1 | GP20 | |
-| Left TB6612FNG — in A2 | GP19 | |
-| Left TB6612FNG — in B1 | GP21 | |
-| Left TB6612FNG — in B2 | GP22 | |
-| Left TB6612FNG — PWM B | GP26 | Also ADC0; ADC unused here |
-| Both TB6612FNG — STBY | 3V3 | Tied to VCC — no software standby |
+| Drivetrain | 4x N20 via 2x TB6612FNG, mecanum | MAG3110 heading |
+| Intake | 1x DC motor (reversible) | — |
+| Straightinator | 1x DC motor (reversible), grippy wheels | — |
+| Coral Cradle | passive | photoresistor (blocked = coral present) |
+| Elevator | 2x TK320MG continuous-rotation servo, 2-stage rigged | mouse-wheel quadrature encoder + INA226 current for travel limits |
+| Roller Gripper Arm | 1x TowerPro 9g servo (angle) + 1x DC motor (rollers) | — |
 
-Motor-to-driver-channel mapping:
+Intake and Straightinator share one TB6612; the gripper roller has its
+own (channel B unused). The Straightinator forces coral of any incoming
+orientation perpendicular to the intake, then feeds the cradle.
 
-| Motor | Driver channel |
-|---|---|
-| Back right | Right TB6612FNG, channel A |
-| Front right | Right TB6612FNG, channel B |
-| Back left | Left TB6612FNG, channel B |
-| Front left | Left TB6612FNG, channel A |
+### The GPIO budget problem, and the expander
 
-**STBY (resolved 2026-08):** both TB6612 STBY pins are tied directly to
-VCC, so both chips are permanently out of standby and there is no
-software standby control. Consequence for firmware: `Motor.stop()` must
-mean "drive IN1 and IN2 to the same level" (short brake or coast), never
-"assert standby" — there is no standby line to assert.
+The component list needs **33 GPIO**. The Pico 2 W has **26**. That is
+not a near miss and no amount of pin shuffling closes it.
 
-**Right TB6612FNG PWM A (resolved 2026-08):** the physical-pin-3 entry was
-a documentation error, not a wiring trick. The actual wiring is PWM A on
-physical pin 4 (GP2), IN A2 on pin 5 (GP3), IN A1 on pin 6 (GP4) — the
-whole block was recorded one pin off. The pinout CSV has been corrected.
+Resolution: the **14 motor direction pins move to an MCP23017 I2C
+expander** (address 0x20, on the existing I2C bus, so it costs zero
+Pico pins). That brings native usage to **19 pins with 7 spare**.
 
-### Open hardware question — PWM slice collision (blocking for Phase 2)
+Direction pins are the right thing to move: they are pure digital, they
+change rarely (only on a reversal), and I2C latency at 400kHz is tens of
+microseconds against a 20ms control tick. Speed control stays on native
+PWM.
 
-Correcting the above surfaced a real electrical constraint. On RP2350A
-(Pico 2 W, GPIO0-29) PWM slices map as
-`slice = (gpio // 2) % 8, channel = gpio % 2`, wrapping every 16 GPIOs.
+The safety property that makes this sound: **PWM=0 short-brakes a TB6612
+channel regardless of its IN pins.** So `Motor.stop()`, the disabled
+state and the watchdog failsafe all operate purely on Pico-native pins
+and keep working even if the I2C bus fails completely.
 
-**GP2 (Right PWM A) and GP18 (Left PWM A) are both slice 1, channel A.**
-They share a single compare register, so back-right and front-left cannot
-be given different speeds — which breaks mecanum.
+A 74HC595 shift register (3 pins, SPI-speed, write-only) would also work
+if an MCP23017 is not to hand.
 
-One of the two must move. Recommended: Right PWM A from **GP2 to GP5**
-(physical pin 7, slice 2 channel B), keeping the right driver's signals
-on physical pins 4–7 and putting all four PWM pins on distinct slices.
+### PWM slice allocation
 
-Free GPIOs, with slice/channel: GP5 [2B], GP6 [3A], GP7 [3B], GP8 [4A],
-GP9 [4B], GP10 [5A — collides with GP26], GP14 [7A], GP15 [7B],
-GP16 [0A], GP17 [0B], GP27 [5B — shares slice 5 with GP26 but a different
-channel, which is fine: independent duty, shared frequency].
-GP23/24/25/29 are reserved by the CYW43 radio; do not use them.
+On RP2350A, `slice = (gpio // 2) % 8, channel = gpio % 2`, so **GP n and
+GP n+16 share a slice and channel** and cannot hold different duties.
+Worse, **both channels of a slice share one frequency** — which is why
+motors (20kHz), servos (50Hz) and the RGB LED (1kHz) are kept on
+separate slices:
 
-Not blocking for Phase 1 (no concrete motor driver exists yet).
-`constants.check_pwm_conflicts()` logs a WARN at every boot until it is
-resolved.
+| Slice | Frequency | Users |
+|---|---|---|
+| 1, 2, 3, 4 | 20 kHz | 7 motor PWM pins |
+| 5, 7 | 50 Hz | 3 servos |
+| 0, 6 | 1 kHz | RGB LED |
 
-## Power
+`constants.check_pwm_conflicts()` guards the first rule at boot.
 
-The plan is to run the whole robot from 5V (subject to change).
+### MAG3110 interrupt pin — not wired, deliberately
 
-- **VM (motor supply) at 5V** is fine — TB6612 accepts 2.5–13.5V, and
-  VSYS on the Pico 2 W accepts 1.8–5.5V.
-- **VCC (logic supply) should be 3.3V, not 5V.** The Pico's GPIOs swing
-  to 3.3V. The TB6612's datasheet VIH minimum is 2.0V, so 3.3V signals
-  will register even with VCC at 5V, but the margin is thinner than it
-  needs to be and the conventional wiring is to match VCC to the
-  controller's logic level. Tie VCC to the Pico's 3V3(OUT) (pin 36).
-  This matters more than usual here because STBY is tied to VCC — that
-  line's level follows whatever VCC is.
-- Confirm which rail the TB6612 VCC pins are currently on before running
-  motors.
+Asked and answered: **skip it.** The firmware polls at 20ms and the
+sensor outputs at 80Hz, so a sample is always fresh and DRDY would only
+tell us something we already know. It would buy nothing and cost a pin.
+(There are 7 spare pins now, so it *could* be wired — but there is still
+no reason to.)
+
+### Power
+
+2S LiPo (7.4V nominal, 8.4V full) → ESC BEC used as a 5V supply only; no
+BLDC motors are fitted.
+
+- 5V BEC → Pico **VSYS (physical pin 39)**, never VBUS (pin 40). The
+  Pico's VBUS→VSYS schottky means feeding VSYS is the documented way to
+  run it with USB also connected, which is needed for serial debugging.
+- 5V BEC → all four TB6612 **VM**, and all three servos.
+- TB6612 **VCC** and **STBY** → Pico **3V3(OUT)**, pin 36. Not 5V.
+- Battery positive → INA226 **VBUS** for pack voltage telemetry.
+- N20s are 5V parts: run VM from the BEC, not 2S directly.
+
+**Open risk — BEC current.** Seven motors and three servos on one ESC
+BEC is a lot; most deliver 1.5-3A. Two TK320MG under load plus a stalled
+N20 can exceed that, and a browning-out BEC takes the Pico down with it.
+Measure stall current before trusting it. A separate UBEC for the servos
+is the safe move.
 
 ## Networking
 
@@ -124,12 +118,10 @@ The plan is to run the whole robot from 5V (subject to change).
    the PC link goes stale — independent of whether the PC ever sends
    DISABLED.
 
-## Explicit non-goals for the current pass
+## Explicit non-goals
 
-- No actual drivebase driving logic.
-- No concrete motor-control implementation (base classes/interfaces only).
-- No autonomous logic, ever.
-- No mechanism/subsystem code beyond the extensible base classes.
+- No autonomous logic, ever. This is permanent, not a current limitation.
+- No mechanism code written speculatively ahead of the hardware existing.
 
 ## Working agreement
 

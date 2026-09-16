@@ -15,16 +15,38 @@ to be useful.
 3. `ROADMAP.md` — what's built, what's next, what's explicitly deferred.
    Check this before proposing new work — it may already be scoped or
    deliberately out of scope.
-4. `docs/hardware/pinout.csv` — the raw pin-level source of truth. Don't
-   trust pin numbers memorized from `PROJECT_CONTEXT.md`'s summary table
-   if this file has been updated since.
+4. `docs/hardware/pinout.csv` — the raw pin-level source of truth, and
+   the ONLY place to get a pin number from. Rev 2026-09. It leads with
+   **physical** pin numbers because a wire on a GND pin is what caused
+   the §13 bug. Never trust a pin number remembered from a summary table.
 5. `docs/SETUP.md` — only if you are actually bringing hardware up:
    flashing, deploying, running, smoke test, troubleshooting.
 
+## Current state (read this first)
+
+Phases 1-2 are **working on the real robot**: driver station, UDP link,
+watchdog failsafe, and a field-oriented mecanum drivetrain.
+
+The robot is now being **rewired to pinout rev 2026-09**, which adds an
+intake, straightinator, elevator, roller gripper arm and status LEDs. The
+firmware in `pico/` still matches the OLD wiring. Phase 3 in `ROADMAP.md`
+is the work to catch it up — start there.
+
+Two things a new agent should not re-derive:
+
+- The component list needs 33 GPIO and the Pico 2 W has 26. The 14 motor
+  direction pins therefore live on an **MCP23017 I2C expander**. See
+  `PROJECT_CONTEXT.md` § "The GPIO budget problem".
+- A motor that drove one way and read 0V the other cost a long debug and
+  two needlessly replaced TB6612s. It was a wire on a **GND pin**. Read
+  `ARCHITECTURE.md` §13 before debugging any motor channel.
+
 ## What this project is, in one paragraph
 
-A hobby mecanum-drive mini robot (Raspberry Pi Pico 2 W brain, 4 DC
-motors via 2 TB6612FNG H-bridges, MAG3110 magnetometer) controlled
+A hobby FRC-Reefscape-inspired mini robot (Raspberry Pi Pico 2 W brain;
+mecanum drivetrain, intake, straightinator, elevator and roller gripper
+arm; 4 TB6612FNG H-bridges, 3 servos, MAG3110 magnetometer, INA226
+current sensor) controlled
 teleoperated over WiFi from a PC driver-station app, built by someone
 already fluent in FRC's command-based framework and Driver Station
 conventions — so architecture choices deliberately mirror that model
@@ -95,6 +117,7 @@ pc/                      # PySide6 driver station
 | To change... | Edit |
 |---|---|
 | a pin, rate, or timeout | `pico/constants.py` — nowhere else |
+| what a pin is physically wired to | `docs/hardware/pinout.csv` |
 | which button does what | `pc/input/bindings.json` — no firmware change |
 | stick feel (deadband, curve, scale) | `pc/input/bindings.json` |
 | what a logical action does | `pico/robot_container.py` |
