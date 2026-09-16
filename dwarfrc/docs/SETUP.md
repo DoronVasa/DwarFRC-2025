@@ -20,6 +20,29 @@ pins are on distinct slices, and TB6612 STBY is tied to VCC. The boot log
 should be free of PWM warnings — if one appears, `constants.py` and the
 physical wiring have diverged.
 
+### Rail check (rev 2026-09b) — meter in hand, before the first power-on
+
+The robot runs on **two rails**, and which one a device gets is decided
+per device. Getting it backwards destroys something. Pack connected, Pico
+**unplugged from USB**:
+
+| Point | Expect | If it's wrong |
+|---|---|---|
+| LEFT and RIGHT TB6612 VM | pack, 7.4–8.4V | drivetrain drivers belong on 2S |
+| MECH and GRIPPER TB6612 VM | ~5V | those motors are not overvolted |
+| Elevator servo V+ (both) | pack, 7.4–8.4V | — |
+| Arm servo V+ | ~5V | **stop** — 2S destroys a 9g servo |
+| Pico VSYS, pin 39 | ~5V from the BEC | **stop** — VSYS is 1.8–5.5V; the pack kills the Pico |
+| TB6612 VCC / STBY, all four | 3.3V | re-land on 3V3(OUT), pin 36 |
+
+Then confirm grounds are common back to a Pico GND pin — pack minus, BEC
+minus, all four drivers, all three servos. With VM and VCC now at
+different voltages this is not a formality; the IN/PWM signals are
+referenced to it. (And re-read the GND warning at the bottom of the CSV
+before landing any IN wire.)
+
+Only then plug in USB.
+
 **Motors will move from here on.** Everything in Phase 1 was safe by
 construction because no motor driver existed. That is no longer true.
 Put the robot on blocks with the wheels clear of the bench before the
@@ -261,22 +284,34 @@ robot-oriented driving; the telemetry grid shows which frame is live.
 
 ### 5. Stiction floor (last, and worth the trouble)
 
-The left wheels are capped at ~36% duty by speed matching, which puts
-their whole usable range near the bottom of the motor's response. Without
-a stiction floor, small stick inputs produce nothing at all.
+Every N20 has a duty below which it will not start under load, and below
+it small stick inputs produce nothing at all. (This mattered doubly on
+the old mismatched drivetrain, where speed matching capped the left
+wheels near 36% duty. All four motors are 500 RPM now, so the whole range
+is available — but the floor is still there.)
 
 For each motor: command progressively larger values and note the duty at
 which it *just* starts turning under the robot's own weight. Put that
-number in `constants.MOTOR_MIN_DUTY`. Typical N20 values are 0.10-0.25.
-Set it slightly **below** what you measured — too high makes the robot
-lurch off centre instead of easing away.
+number in `constants.MOTOR_MIN_DUTY`. Typical N20 values are 0.10-0.25;
+expect the low end of that now the drivetrain is on 2S, since the motor
+sees more volts at the same duty. Set it slightly **below** what you
+measured — too high makes the robot lurch off centre instead of easing
+away.
+
+Both this and `MOTOR_FREE_RPM` are properties of the motor **on its
+rail**, so redo them after any rail change — values from the old 5V
+wiring do not carry over. While you are here, put a finger on the LEFT
+and RIGHT TB6612s after a hard run: stall current scales with the rail
+and their thermal shutdown is the only protection they have.
 
 ### What "working" looks like
 
 Stick forward → the robot tracks straight, no curve. If it curves toward
 the right, the speed match is not doing its job: check that
-`MOTOR_FREE_RPM` matches the gearboxes actually installed, and that
-`speed_match` reads TRUE in telemetry.
+`MOTOR_FREE_RPM` matches the motors actually installed — all four are
+500 RPM now, so every duty should read the same for a straight-ahead
+stick. A curve with equal `MOTOR_FREE_RPM` entries is mechanical or an
+inversion, not speed matching.
 
 ---
 
@@ -318,11 +353,15 @@ it cost two needlessly replaced TB6612s. Then use `tools/motor_bench.py`
 — see §7b.
 
 **Robot curves instead of driving straight.**
-Speed matching is either off or wrong. Check `speed_match` in the
-telemetry grid, and confirm `MOTOR_FREE_RPM` reflects the gearboxes
-actually fitted. With 330 vs 120 RPM the left wheels should show a duty
-of roughly 0.36 when the right show 1.00 — if both read 1.00, matching is
-disabled.
+With four matched 500 RPM motors every wheel duty should be equal for a
+straight-ahead stick, so check the four duties in the telemetry grid
+first. If they are equal, the cause is mechanical (a dragging wheel, a
+loose grub screw, roller orientation) or an inversion, not speed
+matching. If they are *not* equal, `MOTOR_FREE_RPM` has an entry that
+does not match the motor fitted — the compensation is doing its job on
+bad data. (On the old mismatched drivetrain this looked different: the
+left wheels sat at ~0.36 when the right showed 1.00, and both reading
+1.00 meant matching was off.)
 
 **Robot drives straight but will not strafe.**
 Mecanum roller orientation. Viewed from above, the top rollers must form

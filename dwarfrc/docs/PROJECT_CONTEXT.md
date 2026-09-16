@@ -23,7 +23,7 @@ numbers** — this section is a summary and can drift.
 | Intake | 1x DC motor (reversible) | — |
 | Straightinator | 1x DC motor (reversible), grippy wheels | — |
 | Coral Cradle | passive | photoresistor (blocked = coral present) |
-| Elevator | 2x TK320MG continuous-rotation servo, 2-stage rigged | mouse-wheel quadrature encoder + INA226 current for travel limits |
+| Elevator | 2x TK320MG continuous-rotation servo (2S-powered), 2-stage rigged | mouse-wheel quadrature encoder + INA226 current for travel limits |
 | Roller Gripper Arm | 1x TowerPro 9g servo (angle) + 1x DC motor (rollers) | — |
 
 Intake and Straightinator share one TB6612; the gripper roller has its
@@ -78,22 +78,95 @@ no reason to.)
 
 ### Power
 
-2S LiPo (7.4V nominal, 8.4V full) → ESC BEC used as a 5V supply only; no
-BLDC motors are fitted.
+**Two rails, revised 2026-09b.** The pack feeds the high-current loads
+directly; the ESC BEC's 5V is for the Pico and the small stuff. (The ESC
+is used as a BEC only — no BLDC motors are fitted.)
 
-- 5V BEC → Pico **VSYS (physical pin 39)**, never VBUS (pin 40). The
-  Pico's VBUS→VSYS schottky means feeding VSYS is the documented way to
-  run it with USB also connected, which is needed for serial debugging.
-- 5V BEC → all four TB6612 **VM**, and all three servos.
-- TB6612 **VCC** and **STBY** → Pico **3V3(OUT)**, pin 36. Not 5V.
-- Battery positive → INA226 **VBUS** for pack voltage telemetry.
-- N20s are 5V parts: run VM from the BEC, not 2S directly.
+| Load | Rail |
+|---|---|
+| LEFT + RIGHT TB6612 **VM** (drivetrain) | **2S direct** |
+| Elevator servos, 2x TK320MG | **2S direct, through the INA226 shunt** |
+| INA226 VBUS (pack voltage telemetry) | **2S direct** |
+| Pico **VSYS**, physical pin 39 | 5V BEC |
+| MECH + GRIPPER TB6612 **VM** | 5V BEC |
+| Arm angle servo, TowerPro 9g | 5V BEC |
+| TB6612 **VCC** + **STBY**, all four drivers | Pico 3V3(OUT), pin 36 |
+| MCP23017 / MAG3110 / INA226 VDD | 3V3 |
 
-**Open risk — BEC current.** Seven motors and three servos on one ESC
-BEC is a lot; most deliver 1.5-3A. Two TK320MG under load plus a stalled
-N20 can exceed that, and a browning-out BEC takes the Pico down with it.
-Measure stall current before trusting it. A separate UBEC for the servos
-is the safe move.
+Both splits are per-device, so they are easy to get wrong while wiring:
+**VM is per driver** (two drivers on the pack, two on the BEC) and **V+ is
+per servo** (two on the pack, one on the BEC). `docs/hardware/pinout.csv`
+lists them individually.
+
+- 5V into **VSYS (pin 39)**, never VBUS (pin 40). The Pico's VBUS→VSYS
+  schottky means feeding VSYS is the documented way to run it with USB
+  also connected, which is needed for serial debugging. The pack must
+  never reach VSYS — it is a 1.8–5.5V input.
+- **The drivetrain is deliberately overvolted.** The N20s are 6V motors
+  on a rail that reaches 8.4V, roughly 1.4x. The extra speed is wanted
+  and bench testing says the motors survive it. The costs are real and
+  accepted: free speed and stall current both up ~1.4x, faster brush
+  wear, and more heat in the two drivetrain TB6612s (1.2A continuous,
+  3.2A peak per channel, thermal shutdown the only protection — don't
+  hold a wheel stalled against a wall). `MOTOR_FREE_RPM` and
+  `MOTOR_MIN_DUTY` are properties of the motor *on its rail*; anything
+  measured at 5V does not carry over. Speed matching is unaffected —
+  it works on ratios, and one shared rail scales all four equally.
+- **The elevator servos are 2S parts, so the BEC buys nothing.** Running
+  them from the pack also keeps the single largest stall load off the
+  Pico's rail. The arm's 9g servo is a 4.8–6V part and stays on the BEC —
+  2S would destroy it.
+- **The INA226 shunt sits in the elevator servos' feed, and only there.**
+  See below — it is the one part of the power layout that exists for a
+  firmware reason rather than an electrical one.
+- **Bulk capacitance at the drivetrain drivers' VM pins** (100–470µF
+  electrolytic plus 0.1µF ceramic). Four motors now switch on the pack,
+  which is also the BEC's input.
+- **All grounds common**, back to a Pico GND pin. This stops being a
+  formality once VM and VCC sit at different voltages — the IN/PWM
+  signals are referenced to it.
+
+**Residual risk — BEC current.** Much improved: the BEC now feeds the
+Pico, three mechanism motors and one 9g servo, which most 1.5-3A BECs
+handle. Still measure stall current before trusting it, because a
+browning-out BEC takes the Pico down with it and the intake or
+straightinator can still stall.
+
+**New risk — pack noise.** The drivetrain's switching current is now on
+the pack rail, which is also the BEC's input. Hence the bulk caps at the
+drivetrain drivers' VM pins.
+
+### What the INA226 measures, and what it deliberately does not
+
+One chip, two independent measurements, wired to two different places:
+
+| INA226 input | Wired to | Reads |
+|---|---|---|
+| Shunt (IN+ / IN−) | in series with the **2S feed to the elevator servos**, high side | elevator servo current, **and nothing else** |
+| VBUS | **battery positive, direct** | pack voltage |
+
+The drivetrain, the mechanism motors, the arm servo and the Pico are all
+outside the shunt path by design. That isolation is the whole point: the
+elevator's travel limits are current-sensed, and a shunt carrying the
+drivetrain as well could not tell a stalled elevator servo from a hard
+turn — four accelerating N20s are the louder load by a wide margin, so
+every aggressive drive would read as an end stop. Keeping the shunt on
+the servo feed alone means a current threshold in firmware means exactly
+one thing.
+
+Two consequences worth knowing before wiring:
+
+- **The chip's POWER register is meaningless here** and should be ignored.
+  It multiplies bus voltage by shunt current, and those are two different
+  nodes in this layout. Read bus voltage and shunt current separately.
+  This is a deliberate trade — one chip covering both jobs is worth
+  losing a register the project has no use for.
+- **The shunt resistor on a stock breakout is the wrong value.** The
+  INA226's full-scale differential is ±81.92mV, so the common 0.1Ω
+  "R100" module saturates at 0.82A — below the stall current the travel
+  limits need to see. Fit **0.01Ω** (8.2A full scale, 0.25mA/LSB) or
+  0.02Ω (4.1A, 0.125mA/LSB), and set the firmware's calibration register
+  to match. Common-mode limit is 36V, so 2S is well inside spec.
 
 ## Networking
 

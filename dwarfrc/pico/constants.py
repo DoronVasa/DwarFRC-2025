@@ -69,11 +69,28 @@ MAG3110_ADDR = 0x0E
 
 # Battery sensing: no divider is wired to an ADC pin in the current
 # hardware. VSYS/3 on Pico 2 W is behind GP29, which is shared with the
-# CYW43 radio, so it is not safely readable while WiFi is up.
-# TODO(hardware): wire a divider from the 5V rail to a free ADC pin
-# (GP27 = ADC1 or GP28 = ADC2) if battery telemetry is wanted.
+# CYW43 radio, so it is not safely readable while WiFi is up - and VSYS
+# is the BEC's regulated 5V, which would read flat while the pack sags.
+# Rev 2026-09 wires an INA226 across the pack instead, which is the real
+# answer; these two settings go away with it (see ROADMAP Phase 3).
 BATTERY_ADC_PIN = None
 BATTERY_DIVIDER_RATIO = 3.0
+
+# ---------------------------------------------------------------------------
+# *** STALE: EVERY PIN NUMBER BELOW IS THE OLD (PRE-REWIRE) HARNESS. ***
+# docs/hardware/pinout.csv rev 2026-09b is the source of truth and the robot
+# is being soldered to it. Nothing here has been updated to match yet:
+#   - all seven motor PWM pins moved
+#   - the 14 direction pins are no longer Pico pins at all; they live on an
+#     MCP23017 at 0x20, so RIGHT_DRIVER/LEFT_DRIVER's ain1/ain2/bin1/bin2
+#     stop being GPIO numbers and become expander bits
+#   - two more TB6612s (mechanism + gripper), three servos, an RGB LED, the
+#     RSL, an elevator encoder, a photoresistor and an INA226 do not appear
+#     here at all
+# Do not "fix" one pin in isolation: this block and the CSV must move
+# together, and TB6612Motor needs the direction-bit abstraction first.
+# See ROADMAP Phase 3 and ARCHITECTURE section 14.
+# ---------------------------------------------------------------------------
 
 # --------------------------------------------------------------- motors
 PWM_FREQ_HZ = 20000              # above audible; TB6612 tolerates up to 100kHz
@@ -134,10 +151,16 @@ MOTOR_INVERTED = {
 MOTOR_BRAKE_ON_STOP = True
 
 # --------------------------------------------------------------- speed match
-# The right-hand N20s have a different gearbox from the left-hand pair.
-# Free speed at 5V, per motor. These are the numbers everything else is
-# derived from - when the mismatched pair is replaced, set all four equal
-# (or flip SPEED_MATCH_ENABLED to False) and nothing else changes.
+# Free speed per motor, ON THE RAIL THAT MOTOR RUNS ON. Rev 2026-09b puts
+# the drivetrain on the 2S pack (7.4V nom / 8.4V full) and leaves the
+# mechanism motors on the 5V BEC - these are 6V N20s, overvolted on
+# purpose; see docs/PROJECT_CONTEXT.md "Power". Free speed scales with
+# supply voltage, so numbers from a 5V bench run do not carry over, and
+# values for motors on different rails are not comparable.
+# These are the numbers everything else is derived from - when all four
+# match, set them equal (or flip SPEED_MATCH_ENABLED to False) and
+# nothing else changes. Matching is a ratio between two motors on one
+# rail, so the rail itself cancels out.
 MOTOR_FREE_RPM = {
     "front_left": 500.0,
     "back_left": 500.0,
@@ -146,16 +169,18 @@ MOTOR_FREE_RPM = {
 }
 
 # When True, every wheel is scaled to the speed of the SLOWEST wheel so
-# the robot tracks straight. This costs the fast pair most of its range -
-# with 330 vs 120 the left wheels are capped at ~36% duty - but a mecanum
-# base whose wheels disagree does not translate, it curves.
-# Set False once all four motors match.
+# the robot tracks straight, because a mecanum base whose wheels disagree
+# does not translate, it curves.
+# All four motors match today, so every scale is 1.0 and this is a no-op.
+# It stays True on purpose: leaving it on means an unequal entry above is
+# compensated automatically instead of silently curving the robot.
 SPEED_MATCH_ENABLED = True
 
 # Stiction feedforward: the duty at which each motor *just* starts to
 # turn under load. Measured, not guessed - 0.0 means "not yet measured",
-# which is safe but makes low-speed control mushy, and matters more than
-# usual for the geared-down left pair. See docs/SETUP.md.
+# which is safe but makes low-speed control mushy. Rail-dependent like
+# MOTOR_FREE_RPM: a higher supply breaks stiction at a lower duty, so
+# measure these on 2S for the drivetrain. See docs/SETUP.md.
 MOTOR_MIN_DUTY = {
     "front_left": 0.0,
     "back_left": 0.0,

@@ -40,6 +40,12 @@ Two things a new agent should not re-derive:
 - A motor that drove one way and read 0V the other cost a long debug and
   two needlessly replaced TB6612s. It was a wire on a **GND pin**. Read
   `ARCHITECTURE.md` §13 before debugging any motor channel.
+- **There are two power rails, split per device.** The drivetrain drivers'
+  VM and the two elevator servos run from the 2S pack directly; the Pico,
+  the mechanism drivers' VM and the arm servo run from the 5V BEC. The
+  drivetrain's 6V N20s are overvolted deliberately. Never assume a
+  component is on the BEC — check the CSV. See `PROJECT_CONTEXT.md`
+  § Power.
 
 ## What this project is, in one paragraph
 
@@ -70,10 +76,13 @@ inventing a new one.
   should not accumulate robot-specific code.
 - Check `ROADMAP.md` before adding a mechanism. The drivetrain exists as
   of Phase 2; nothing else does, and no manipulator hardware is built.
-- **Don't "simplify" the speed-matching layer.** The left and right N20s
-  have different gear ratios (330 vs 120 RPM), so equal duty cycles make
-  the robot curve. `TB6612Motor.set()` takes a fraction of the *robot's*
-  top speed, not the motor's, on purpose.
+- **Don't "simplify" the speed-matching layer**, even though it is
+  currently a no-op. All four corners are 500 RPM now, so every scale is
+  1.0 — but the first drivetrain had 330 vs 120 RPM gearboxes and a
+  mecanum base whose wheels disagree curves instead of translating.
+  `TB6612Motor.set()` takes a fraction of the *robot's* top speed, not
+  the motor's, on purpose, and that contract is what makes an unequal
+  entry in `MOTOR_FREE_RPM` self-correcting rather than a mystery.
 
 ## Repo layout
 
@@ -123,7 +132,8 @@ pc/                      # PySide6 driver station
 | what a logical action does | `pico/robot_container.py` |
 | a message field | all three: both `protocol.py` files and `ARCHITECTURE.md` §8 |
 | a mechanism | `pico/subsystems/` + `pico/commands/` — never `comms/` |
-| motor gearing / speed matching | `constants.MOTOR_FREE_RPM`, `SPEED_MATCH_ENABLED` |
+| motor gearing / speed matching | `constants.MOTOR_FREE_RPM`, `SPEED_MATCH_ENABLED` — rail-dependent, re-measure after a rail change |
+| which rail a load runs on | `docs/hardware/pinout.csv` § POWER — wiring, not code |
 | heading sign or calibration | `constants.MAG_*` |
 
 ## Conventions

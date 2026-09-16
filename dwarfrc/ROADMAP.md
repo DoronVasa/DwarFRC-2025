@@ -6,10 +6,13 @@ The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
 "only turned one way" was a wire on a GND pin, see `ARCHITECTURE.md` §13.
 
-**The robot is now being rewired to rev 2026-09**, which adds the intake,
-straightinator, elevator, gripper arm and status LEDs. The firmware in
-`pico/` still matches the OLD wiring and will not run correctly on the new
-harness until Phase 3 lands. `docs/hardware/pinout.csv` is the target.
+**The robot is mechanically complete** and is being wired to pinout rev
+2026-09b — intake, straightinator, elevator, gripper arm and status LEDs.
+The pinout is checked and solder-ready (every physical pin and PWM slice
+verified against the board; per-board harness tables and a solder order
+are at the bottom of the CSV). The firmware in `pico/` still matches the
+OLD wiring and will not run on the new harness until Phase 3 lands;
+`constants.py` gets updated from the CSV once the iron is down.
 
 ## Resolved before implementation
 
@@ -102,8 +105,9 @@ on magnitude instead of elapsed time, and the Qt always-on-top flag name.
       field-oriented transform, automatic robot-oriented fallback.
 - [x] `commands/drive_command.py` — `DriveCommand` as the drivetrain's
       default command, plus heading reset / frame toggle / calibration.
-- [x] **Speed matching** for the 330 vs 120 RPM gear mismatch, with
-      `SPEED_MATCH_ENABLED` to switch it off once the motors match.
+- [x] **Speed matching** for the original 330 vs 120 RPM gear mismatch.
+      Now a no-op — all four corners are 500 RPM — but kept, because the
+      contract it enforces makes any future mismatch self-correcting.
 - [x] Stiction feedforward hooks (`MOTOR_MIN_DUTY`) — plumbed, values
       still 0.0 until measured on the robot.
 - [x] Heading, drive frame, wheel duties and magnetometer health added to
@@ -156,12 +160,55 @@ Do these in order; each depends on the one before.
 - [ ] **INA226** pack voltage into telemetry (replaces the never-wired
       battery divider; `BATTERY_ADC_PIN` can go).
 
+### Power rails for the rewire (decided 2026-09b)
+
+Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
+`docs/hardware/pinout.csv`.
+
+- [x] **Elevator servos (2x TK320MG) come off 2S directly**, not the BEC.
+      They are 2S-rated, so the BEC only added loss — and this moves the
+      largest stall load off the Pico's rail. The arm's 9g servo stays on
+      the BEC; it is a 4.8-6V part.
+- [x] **Drivetrain TB6612 VM (LEFT + RIGHT) comes off 2S directly.** The
+      N20s are 6V motors run overvolted on purpose: the extra speed is
+      wanted and bench testing says they survive it.
+- [x] MECH and GRIPPER TB6612 VM stay on the 5V BEC. VM is per driver —
+      do not bus all four together.
+- [ ] **Not wired yet.** Both splits are per-device and easy to get wrong
+      with the iron in hand; check each driver and each servo against the
+      CSV before power-on. `docs/SETUP.md` §0 has the meter-in-hand rail
+      check, and the CSV ends with a solder order that keeps each step
+      testable before the next one buries it.
+- [ ] Bulk caps (100-470uF + 0.1uF) at the LEFT/RIGHT drivers' VM pins.
+
 ### Hardware risks carried into Phase 3
 
-- [ ] **BEC current headroom.** 7 motors + 3 servos on one ESC BEC.
-      Measure stall current; a browning-out BEC resets the Pico.
+- [ ] **BEC current headroom.** Much improved — the BEC now feeds the
+      Pico, three mechanism motors and one 9g servo, not seven motors and
+      three servos. Still measure stall current; a browning-out BEC
+      resets the Pico, and the intake or straightinator can still stall.
+- [ ] **Drivetrain thermals on 2S.** Stall current scales with the rail
+      and the TB6612's thermal shutdown is the only protection. Feel the
+      LEFT/RIGHT drivers after the first hard drive, and don't hold a
+      wheel against a wall.
+- [ ] **Re-measure `MOTOR_FREE_RPM` and `MOTOR_MIN_DUTY` on 2S.** They
+      describe the motor on its rail; the current values came from a
+      different one. A higher supply also breaks stiction at a lower
+      duty, so expect the low end of the usual N20 range.
 - [ ] Elevator travel limits depend on current sensing. Until that works,
       the elevator can drive itself into its own end stops.
+- [x] **INA226 scope — decided.** The shunt sits in the elevator servos'
+      2S feed and carries nothing else; VBUS taps the pack for voltage.
+      The drivetrain is deliberately outside the shunt path, which is what
+      makes a current threshold mean one thing. See `ARCHITECTURE.md` §14
+      item 7 and `PROJECT_CONTEXT.md` § Power.
+- [ ] **Fit the right shunt resistor.** A stock 0.1Ω breakout saturates
+      at 0.82A, below the stall current the travel limits must see. Use
+      0.01Ω (8.2A full scale) or 0.02Ω, and set the calibration register
+      to match the part actually fitted.
+- [ ] **Elevator servo speed changed with the rail.** Continuous-rotation
+      servos turn faster on a higher supply, so any rigging or travel
+      timing calibrated on 5V is wrong now.
 
 ## Phase 4 — candidates (not scoped)
 
@@ -169,9 +216,9 @@ Do these in order; each depends on the one before.
       assumes duty ∝ RPM. Encoders would replace the whole compensation
       layer with closed-loop velocity control and make the assumption
       unnecessary.
-- [ ] Replace the mismatched right-hand N20s. Then set all four
-      `MOTOR_FREE_RPM` equal (or `SPEED_MATCH_ENABLED = False`) and the
-      robot gets its top speed back — currently capped at 120 RPM.
+- [x] ~~Replace the mismatched right-hand N20s.~~ **Done.** Four 500 RPM
+      motors are fitted, `MOTOR_FREE_RPM` is equal across the board, every
+      `speed_scale` is 1.0 and the robot has its full top speed back.
 - [ ] Measure `WHEEL_DIAMETER_M`, `TRACK_WIDTH_M`, `WHEEL_BASE_M` — only
       needed for real odometry or m/s setpoints.
 - [ ] Battery telemetry: needs a divider on a free ADC pin

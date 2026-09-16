@@ -7,21 +7,22 @@ VCC in hardware, so there is no standby line to drive.
 ## What set() means here
 
 `set(speed)` takes a fraction of the *robot's* top speed, not this
-motor's. That distinction is the whole point of this class: the right-
-hand N20s are geared for 120 RPM and the left-hand pair for 330 RPM, so
-identical duty cycles produce a robot that curves instead of driving
-straight. Asking for "0.5" has to mean the same ground speed on all four
+motor's. Asking for "0.5" has to mean the same ground speed on all four
 corners, and the conversion from that to duty is per-motor.
 
 duty = min_duty + |speed| * speed_scale * (1 - min_duty)
 
-- `speed_scale` = robot_max_rpm / this_motor_max_rpm, so the fast pair is
-  held back to the slow pair's ceiling. 120/330 = 0.364 on the left.
+- `speed_scale` = robot_max_rpm / this_motor_max_rpm, holding every wheel
+  to the slowest one's ceiling. All four motors are 500 RPM today, so
+  every scale is 1.0 and this is an identity - the layer is kept because
+  it makes a future mismatch self-correcting instead of a robot that
+  mysteriously curves. The original drivetrain was 120 RPM on the right
+  against 330 on the left, which is why it exists at all.
 - `min_duty` is the stiction floor, the duty at which this motor just
-  begins to turn under load. Folding it in here rather than at the
-  drivetrain level matters: the left wheels spend their whole range below
-  36% duty, which is exactly where an unmodelled stiction floor turns
-  "slow" into "not moving at all".
+  begins to turn under load. It belongs here rather than at the
+  drivetrain level because it is a property of one motor on one supply -
+  and it did not become obsolete with the gearbox mismatch: every N20 has
+  a floor, and the drivetrain's 2S rail moved where it sits.
 
 The linear duty->RPM assumption is an approximation. It is a decent one
 in the middle of the range and a poor one near zero, which is what the
