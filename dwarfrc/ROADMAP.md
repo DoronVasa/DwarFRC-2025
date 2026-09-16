@@ -156,12 +156,50 @@ Do these in order; each depends on the one before.
 - [ ] **INA226** pack voltage into telemetry (replaces the never-wired
       battery divider; `BATTERY_ADC_PIN` can go).
 
+### Power rails for the rewire (decided 2026-09b)
+
+Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
+`docs/hardware/pinout.csv`.
+
+- [x] **Elevator servos (2x TK320MG) come off 2S directly**, not the BEC.
+      They are 2S-rated, so the BEC only added loss — and this moves the
+      largest stall load off the Pico's rail. The arm's 9g servo stays on
+      the BEC; it is a 4.8-6V part.
+- [x] **Drivetrain TB6612 VM (LEFT + RIGHT) comes off 2S directly.** The
+      N20s are 6V motors run overvolted on purpose: the extra speed is
+      wanted and bench testing says they survive it.
+- [x] MECH and GRIPPER TB6612 VM stay on the 5V BEC. VM is per driver —
+      do not bus all four together.
+- [ ] **Not wired yet.** Both splits are per-device and easy to get wrong
+      with the iron in hand; check each driver and each servo against the
+      CSV before power-on.
+- [ ] Bulk caps (100-470uF + 0.1uF) at the LEFT/RIGHT drivers' VM pins.
+
 ### Hardware risks carried into Phase 3
 
-- [ ] **BEC current headroom.** 7 motors + 3 servos on one ESC BEC.
-      Measure stall current; a browning-out BEC resets the Pico.
+- [ ] **BEC current headroom.** Much improved — the BEC now feeds the
+      Pico, three mechanism motors and one 9g servo, not seven motors and
+      three servos. Still measure stall current; a browning-out BEC
+      resets the Pico, and the intake or straightinator can still stall.
+- [ ] **Drivetrain thermals on 2S.** Stall current scales with the rail
+      and the TB6612's thermal shutdown is the only protection. Feel the
+      LEFT/RIGHT drivers after the first hard drive, and don't hold a
+      wheel against a wall.
+- [ ] **Re-measure `MOTOR_FREE_RPM` and `MOTOR_MIN_DUTY` on 2S.** They
+      describe the motor on its rail; the current values came from a
+      different one. A higher supply also breaks stiction at a lower
+      duty, so expect the low end of the usual N20 range.
 - [ ] Elevator travel limits depend on current sensing. Until that works,
       the elevator can drive itself into its own end stops.
+- [ ] **Decide where the INA226 shunt goes before writing the elevator.**
+      With the elevator servos and the drivetrain on the same pack rail,
+      a shunt in the main pack line cannot tell a stalled servo from a
+      hard turn — the drivetrain is far the louder load. The shunt needs
+      to be in the elevator feed, VBUS tap still on the pack. See
+      `ARCHITECTURE.md` §14 item 7.
+- [ ] **Elevator servo speed changed with the rail.** Continuous-rotation
+      servos turn faster on a higher supply, so any rigging or travel
+      timing calibrated on 5V is wrong now.
 
 ## Phase 4 — candidates (not scoped)
 

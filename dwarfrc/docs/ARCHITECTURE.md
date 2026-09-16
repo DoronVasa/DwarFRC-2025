@@ -612,8 +612,31 @@ the same bug — it is a separate, unsolved one.
 4. **Servo support** — no servo HAL exists. The two elevator servos are
    continuous-rotation (so they take a *speed*, not an angle) while the
    arm servo is a positional 9g (which takes an angle). They should not
-   share one class.
+   share one class. They are also on different supplies now (elevator on
+   2S, arm on the BEC), which does not change the signal — 50Hz, 1–2ms,
+   3.3V logic either way — but does change how fast the elevator servos
+   actually turn for a given pulse.
 5. **`MOTORS` grows past the drivetrain.** `constants.MOTORS` is
    currently drivetrain-only and is consumed by `build_drive_motors()`;
    splitting drivetrain from mechanism motors is cleaner than one flat
    dict.
+6. **Rail-dependent constants must be re-measured.** The rewire puts the
+   drivetrain on 2S and the mechanism motors on 5V (see
+   `PROJECT_CONTEXT.md` § Power), so `MOTOR_FREE_RPM` and
+   `MOTOR_MIN_DUTY` no longer describe every motor's rail. Two
+   consequences: the drivetrain's values must come from a 2S bench run,
+   not the current ones; and if mechanism motors ever join those dicts,
+   they belong in a separate group, because the values are only
+   comparable within a rail. Speed matching itself is unaffected — it is
+   a ratio between two motors on the same rail.
+7. **Where the INA226 shunt sits decides whether the elevator can use
+   current for travel limits.** The plan is current-sensing end stops,
+   but the elevator servos and the drivetrain now draw from the same pack
+   rail. A shunt in the main pack line sees a stalled elevator servo
+   *plus* four accelerating N20s, and the drivetrain is the louder
+   signal by a wide margin — a hard turn would read like an end stop. For
+   the limit to be usable the shunt needs to be in the elevator servos'
+   own feed, with the INA226's VBUS tap still on the pack for voltage
+   telemetry. Worth settling before the elevator subsystem is written,
+   because a firmware threshold cannot separate two loads sharing one
+   shunt.

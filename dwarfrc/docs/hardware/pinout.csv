@@ -10,21 +10,21 @@ signal,physical_pin,gpio,type,pwm_slice,notes
 I2C0 SDA,1,GP0,i2c,,"MAG3110 0x0E + INA226 0x40 + MCP23017 0x20. Needs a 4.7k pullup to 3V3."
 I2C0 SCL,2,GP1,i2c,,"Same bus. Needs a 4.7k pullup to 3V3."
 ,,,,,
-# ---- Drivetrain PWM (20 kHz) ----------------------------------------------
+# ---- Drivetrain PWM (20 kHz) - LEFT/RIGHT TB6612 VM is on 2S, see POWER ----
 Front Left PWM,4,GP2,pwm,1A,"LEFT TB6612 - PWMA"
 Front Right PWM,5,GP3,pwm,1B,"RIGHT TB6612 - PWMA"
 Back Left PWM,6,GP4,pwm,2A,"LEFT TB6612 - PWMB"
 Back Right PWM,7,GP5,pwm,2B,"RIGHT TB6612 - PWMB"
 ,,,,,
-# ---- Mechanism motor PWM (20 kHz) -----------------------------------------
+# ---- Mechanism motor PWM (20 kHz) - MECH/GRIPPER TB6612 VM stays on 5V -----
 Intake PWM,9,GP6,pwm,3A,"MECH TB6612 - PWMA"
 Straightinator PWM,10,GP7,pwm,3B,"MECH TB6612 - PWMB"
 Gripper Roller PWM,11,GP8,pwm,4A,"GRIPPER TB6612 - PWMA. Channel B unused."
 ,,,,,
 # ---- Servos (50 Hz) -------------------------------------------------------
-Arm Angle Servo,14,GP10,pwm,5A,"TowerPro 9g. Signal only - power from the 5V BEC, common GND."
-Elevator Servo L,19,GP14,pwm,7A,"TK320MG continuous rotation. Signal only."
-Elevator Servo R,20,GP15,pwm,7B,"TK320MG continuous rotation. Signal only."
+Arm Angle Servo,14,GP10,pwm,5A,"TowerPro 9g. Signal only - V+ from the 5V BEC, common GND. A 4.8-6V part: 2S destroys it."
+Elevator Servo L,19,GP14,pwm,7A,"TK320MG continuous rotation. Signal only - V+ from 2S DIRECT, not the BEC. Common GND."
+Elevator Servo R,20,GP15,pwm,7B,"TK320MG continuous rotation. Signal only - V+ from 2S DIRECT, not the BEC. Common GND."
 ,,,,,
 # ---- Status LEDs ----------------------------------------------------------
 RGB Red,16,GP12,pwm,6A,"1 kHz for brightness mixing. Resistor per leg."
@@ -72,29 +72,63 @@ MCP23017 GPB6,,,expander,,"spare"
 MCP23017 GPB7,,,expander,,"spare"
 ,,,,,
 # ============================================================================
-# POWER
+# POWER - rev 2026-09b. TWO RAILS, NOT ONE. The pack feeds the big loads
+# directly; the BEC now carries the Pico and the small stuff only.
+#
 # 2S LiPo (7.4V nom / 8.4V full)
+#   -> 2S direct       -> LEFT + RIGHT TB6612 VM   (drivetrain N20s - overvolted on purpose)
+#   -> 2S direct       -> Elevator Servo L + R     (TK320MG, rated for 2S)
+#   -> 2S direct       -> INA226 VBUS              (pack voltage telemetry)
 #   -> ESC BEC 5V rail -> Pico VSYS (physical pin 39)
-#   -> ESC BEC 5V rail -> all four TB6612 VM, and all three servos
-#   -> battery + direct -> INA226 VBUS (pack voltage telemetry)
+#   -> ESC BEC 5V rail -> MECH + GRIPPER TB6612 VM
+#   -> ESC BEC 5V rail -> Arm Angle Servo (TowerPro 9g)
 #
 # Feed 5V into VSYS (pin 39), NEVER VBUS (pin 40). The Pico has a schottky
 # from VBUS to VSYS, so feeding VSYS is the documented way to power it while
 # USB is also connected - which you need for serial debugging.
 #
-# TB6612 VCC (logic) -> Pico 3V3(OUT), physical pin 36. NOT 5V.
-# TB6612 STBY        -> 3V3(OUT) as well (permanently out of standby).
-# TB6612 VM          -> 5V BEC rail. The N20s are 5V parts; 2S direct would
-#                       overspeed them.
+# VM IS PER DRIVER. Do not bus all four together:
+#   LEFT TB6612 VM     -> 2S      (front left + back left)
+#   RIGHT TB6612 VM    -> 2S      (front right + back right)
+#   MECH TB6612 VM     -> 5V BEC  (intake + straightinator)
+#   GRIPPER TB6612 VM  -> 5V BEC  (gripper roller)
+# TB6612 VCC (logic) and STBY -> Pico 3V3(OUT), pin 36, on ALL FOUR drivers.
+# Never 5V, never the pack. STBY follows VCC, so VCC decides that line's level.
+#
+# V+ IS PER SERVO. The three servos are NOT on the same rail:
+#   Elevator L / R (TK320MG)   -> 2S direct. 2S-rated, and this keeps servo
+#                                 stall current off the Pico's rail entirely.
+#   Arm angle (TowerPro 9g)    -> 5V BEC. 4.8-6V part; 2S destroys it.
+# Signal lines stay on the Pico at 3.3V logic regardless of V+, and every
+# servo ground still ties back to a Pico GND pin.
+#
 # MCP23017 / MAG3110 / INA226 VDD -> 3V3.
 # GND: every board's ground MUST tie back to a Pico GND pin
-#      (3, 8, 13, 18, 23, 28, 33, 38). Servos especially - a servo grounding
-#      only through the BEC will jitter.
+#      (3, 8, 13, 18, 23, 28, 33, 38). This matters more now that VM and VCC
+#      sit at different voltages - the IN/PWM signals are referenced to it.
+#      Servos especially - a servo grounding only through its supply will jitter.
 ,,,,,
-# BEC CURRENT WARNING: 7 motors + 3 servos on one ESC BEC is a lot. Most BECs
-# deliver 1.5-3A. Two TK320MG under load plus a stalled N20 can exceed that,
-# and a BEC browning out takes the Pico with it. Measure stall current before
-# trusting it; a separate UBEC for the servos is the safe move.
+# DRIVETRAIN ON 2S IS A DELIBERATE OVERVOLT. The N20s are 6V motors on a rail
+# that reaches 8.4V, about 1.4x. The extra speed is wanted and bench testing
+# says the motors survive it. What comes with it, stated plainly:
+#   - free speed up ~1.4x, and stall current up ~1.4x (winding resistance is fixed)
+#   - faster brush wear; accepted
+#   - more heat in the LEFT/RIGHT TB6612s. 1.2A continuous, 3.2A peak per
+#     channel, and thermal shutdown is the only protection. Do not hold a
+#     wheel stalled against a wall.
+#   - MOTOR_FREE_RPM and MOTOR_MIN_DUTY in constants.py describe the motors
+#     ON THIS RAIL. Anything measured at 5V does not carry over.
+# Put bulk capacitance (100-470uF electrolytic + 0.1uF ceramic) right at the
+# VM pins of the LEFT and RIGHT drivers. Four motors switching on the pack is
+# also what the BEC input sees.
+,,,,,
+# BEC CURRENT - much improved, still measure it. Moving four N20s and both
+# TK320MGs onto the pack leaves the BEC feeding the Pico, three mechanism
+# motors and one 9g servo - a load most 1.5-3A BECs handle. Measure anyway:
+# a browning-out BEC still takes the Pico down, and the intake or
+# straightinator can still stall. Conversely the pack now carries the
+# drivetrain directly, so INA226 sees real sag under drive (useful) and the
+# pack rail carries real motor noise (hence the bulk caps above).
 ,,,,,
 # ============================================================================
 # *** GND WARNING - THIS IS THE BUG THAT COST A WHOLE DEBUG SESSION ***
