@@ -85,7 +85,7 @@ is used as a BEC only — no BLDC motors are fitted.)
 | Load | Rail |
 |---|---|
 | LEFT + RIGHT TB6612 **VM** (drivetrain) | **2S direct** |
-| Elevator servos, 2x TK320MG | **2S direct** |
+| Elevator servos, 2x TK320MG | **2S direct, through the INA226 shunt** |
 | INA226 VBUS (pack voltage telemetry) | **2S direct** |
 | Pico **VSYS**, physical pin 39 | 5V BEC |
 | MECH + GRIPPER TB6612 **VM** | 5V BEC |
@@ -116,6 +116,9 @@ lists them individually.
   them from the pack also keeps the single largest stall load off the
   Pico's rail. The arm's 9g servo is a 4.8–6V part and stays on the BEC —
   2S would destroy it.
+- **The INA226 shunt sits in the elevator servos' feed, and only there.**
+  See below — it is the one part of the power layout that exists for a
+  firmware reason rather than an electrical one.
 - **Bulk capacitance at the drivetrain drivers' VM pins** (100–470µF
   electrolytic plus 0.1µF ceramic). Four motors now switch on the pack,
   which is also the BEC's input.
@@ -130,10 +133,40 @@ browning-out BEC takes the Pico down with it and the intake or
 straightinator can still stall.
 
 **New risk — pack noise.** The drivetrain's switching current is now on
-the pack rail, which is the BEC's input and the INA226's measurement
-point. Hence the bulk caps. The upside: INA226 sees real sag under drive
-rather than a regulated 5V flat line, which is what makes pack telemetry
-worth having.
+the pack rail, which is also the BEC's input. Hence the bulk caps at the
+drivetrain drivers' VM pins.
+
+### What the INA226 measures, and what it deliberately does not
+
+One chip, two independent measurements, wired to two different places:
+
+| INA226 input | Wired to | Reads |
+|---|---|---|
+| Shunt (IN+ / IN−) | in series with the **2S feed to the elevator servos**, high side | elevator servo current, **and nothing else** |
+| VBUS | **battery positive, direct** | pack voltage |
+
+The drivetrain, the mechanism motors, the arm servo and the Pico are all
+outside the shunt path by design. That isolation is the whole point: the
+elevator's travel limits are current-sensed, and a shunt carrying the
+drivetrain as well could not tell a stalled elevator servo from a hard
+turn — four accelerating N20s are the louder load by a wide margin, so
+every aggressive drive would read as an end stop. Keeping the shunt on
+the servo feed alone means a current threshold in firmware means exactly
+one thing.
+
+Two consequences worth knowing before wiring:
+
+- **The chip's POWER register is meaningless here** and should be ignored.
+  It multiplies bus voltage by shunt current, and those are two different
+  nodes in this layout. Read bus voltage and shunt current separately.
+  This is a deliberate trade — one chip covering both jobs is worth
+  losing a register the project has no use for.
+- **The shunt resistor on a stock breakout is the wrong value.** The
+  INA226's full-scale differential is ±81.92mV, so the common 0.1Ω
+  "R100" module saturates at 0.82A — below the stall current the travel
+  limits need to see. Fit **0.01Ω** (8.2A full scale, 0.25mA/LSB) or
+  0.02Ω (4.1A, 0.125mA/LSB), and set the firmware's calibration register
+  to match. Common-mode limit is 36V, so 2S is well inside spec.
 
 ## Networking
 

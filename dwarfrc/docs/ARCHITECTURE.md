@@ -451,41 +451,47 @@ unhealthy, the drivetrain reverts to robot-oriented and says so in
 `field_frame_active`. A robot steered in a frame that is silently wrong
 is worse than one steered in an honest one.
 
-### Speed matching (the 330 vs 120 RPM mismatch)
+### Speed matching (resolved — the layer stays, the mismatch is gone)
 
-The right-hand N20s are geared for 120 RPM at 5V, the left-hand pair for
-330 RPM. Equal duty cycles therefore produce a robot that curves rather
-than drives straight, and on a mecanum base a wheel-speed disagreement
-does not merely bias the heading — it breaks translation, because
-translation *is* the ratio between wheel speeds.
+**Historical note, kept because the layer it produced is still in the
+code.** The first drivetrain had mismatched gearboxes: 120 RPM on the
+right, 330 on the left. Equal duty cycles therefore produced a robot that
+curved rather than driving straight, and on a mecanum base a wheel-speed
+disagreement does not merely bias the heading — it breaks translation,
+because translation *is* the ratio between wheel speeds. With no
+encoders, the only correction available was to hold the fast pair back to
+the slow pair's ceiling, which cost the left wheels roughly two thirds of
+their range.
 
-The only correction available without encoders is to hold the fast pair
-back to the slow pair's ceiling. There is no way to speed the slow pair
-up; they are already at their gearing limit.
+**All four corners are now 500 RPM motors.** Every `speed_scale` is
+1.0, the compensation is a no-op, and the robot keeps its full speed.
 
-`TB6612Motor.set()` therefore takes a fraction of the **robot's** top
-speed, not the motor's, and converts:
+The layer is deliberately still here, for two reasons: a mismatch can
+return with the next spare motor, and `set()`'s contract — a fraction of
+the **robot's** top speed, not the motor's — is the right contract either
+way.
 
 ```
 duty = min_duty + |speed| * speed_scale * (1 - min_duty)
-speed_scale = robot_max_rpm / this_motor_max_rpm     (120/330 = 0.364 left)
+speed_scale = robot_max_rpm / this_motor_max_rpm      (1.0 everywhere today)
+robot_max_rpm = min(MOTOR_FREE_RPM.values())
 ```
 
-This is deliberately located in the motor rather than the drivetrain:
-the drivetrain thinks in wheel speeds, and per-motor characterization is
-a property of the motor. When the mismatched pair is replaced, set all
-four entries in `MOTOR_FREE_RPM` equal — or flip `SPEED_MATCH_ENABLED`
-to False — and every scale returns to 1.0 with nothing else changing.
+It lives in the motor rather than the drivetrain because the drivetrain
+thinks in wheel speeds and per-motor characterization is a property of
+the motor. `SPEED_MATCH_ENABLED` stays `True`: with equal RPMs it changes
+nothing, and leaving it on means an unequal entry in `MOTOR_FREE_RPM`
+is compensated automatically rather than silently making the robot curve.
 
-Cost of the compensation, stated plainly: the robot's top speed is the
-slow pair's top speed, and the left wheels spend their entire range below
-36% duty. Which is exactly the region where an unmodelled stiction floor
-turns "slow" into "not moving", hence `MOTOR_MIN_DUTY` — measured per
-motor, defaulting to 0.0 until it is.
+`MOTOR_MIN_DUTY`, the stiction floor, is *not* obsolete along with the
+mismatch. It was doubly important when the left wheels lived below 36%
+duty, but every N20 has a duty below which it will not start under load,
+and the drivetrain's move to 2S changes where that floor sits. Still
+measured per motor, still 0.0 until it is.
 
-Caveat: duty→RPM is assumed linear. That is decent mid-range and poor
-near zero, which is what the stiction term patches. Without encoders this
-cannot be better than the numbers in `constants.py`.
+Caveat, unchanged: duty→RPM is assumed linear. That is decent mid-range
+and poor near zero, which is what the stiction term patches. Without
+encoders this cannot be better than the numbers in `constants.py`.
 
 ### Magnetometer honesty
 
@@ -629,14 +635,24 @@ the same bug — it is a separate, unsolved one.
    they belong in a separate group, because the values are only
    comparable within a rail. Speed matching itself is unaffected — it is
    a ratio between two motors on the same rail.
-7. **Where the INA226 shunt sits decides whether the elevator can use
-   current for travel limits.** The plan is current-sensing end stops,
-   but the elevator servos and the drivetrain now draw from the same pack
-   rail. A shunt in the main pack line sees a stalled elevator servo
-   *plus* four accelerating N20s, and the drivetrain is the louder
-   signal by a wide margin — a hard turn would read like an end stop. For
-   the limit to be usable the shunt needs to be in the elevator servos'
-   own feed, with the INA226's VBUS tap still on the pack for voltage
-   telemetry. Worth settling before the elevator subsystem is written,
-   because a firmware threshold cannot separate two loads sharing one
-   shunt.
+7. **INA226: elevator current only — settled, and it shapes the driver.**
+   The shunt goes in series with the 2S feed to the elevator servos and
+   carries nothing else; VBUS taps the pack directly for voltage. The
+   drivetrain is deliberately outside the shunt path, because a shunt
+   carrying both could not tell a stalled elevator servo from a hard turn
+   and the travel limits depend on exactly that distinction. Three things
+   follow for the driver:
+   - **Read bus voltage and shunt current as separate values; ignore the
+     POWER register.** It multiplies two different nodes in this layout.
+   - **Calibration is a wiring fact, not a default.** Full-scale
+     differential is ±81.92mV, so the fitted shunt sets the range: 0.01Ω
+     gives 8.2A at 0.25mA/LSB. The value lives in `constants.py` with the
+     other hardware characterization, and a stock 0.1Ω module would
+     saturate at 0.82A — inside the range the limits must see.
+   - **A current threshold can be a real end stop.** Because the shunt is
+     isolated to the elevator, "current over X for Y ms → stop and mark
+     the limit" is sound. It must still be a subsystem-level rule, not a
+     comms-level one, and it must not be the *only* protection: the
+     encoder gives position, current gives contact, and losing the I2C
+     bus must fail to "no limit sensing, elevator disabled" rather than
+     to "limits never trip".

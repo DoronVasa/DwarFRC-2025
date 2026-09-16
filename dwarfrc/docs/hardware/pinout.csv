@@ -1,6 +1,9 @@
 signal,physical_pin,gpio,type,pwm_slice,notes
 # ============================================================================
-# DwarFRC pinout - rev 2026-09 (FULL REWIRE). Supersedes all earlier revisions.
+# DwarFRC pinout - rev 2026-09b (FULL REWIRE). Supersedes all earlier revisions.
+# SOLDER-READY: every physical pin and PWM slice below has been checked against
+# the Pico 2 W board pinout and the RP2350A slice map. The firmware in pico/
+# still matches the OLD wiring - THIS FILE is the target, constants.py follows.
 # physical_pin is the number ON THE BOARD, counting from the USB end:
 #   pin 1 is top-left with USB up. Odd pins down the left, even down the right.
 # ALWAYS wire by physical_pin AND verify GPIO. See the GND warning at the end.
@@ -33,9 +36,10 @@ RGB Blue,21,GP16,pwm,0A,"1 kHz"
 RSL,22,GP17,digital,,"Robot Safety Light. Solid when disabled, 1Hz blink when enabled."
 ,,,,,
 # ---- Sensors --------------------------------------------------------------
-Elevator Encoder A,24,GP18,digital,,"Mouse scroll wheel quadrature. Enable the internal pullup."
-Elevator Encoder B,25,GP19,digital,,"Quadrature - B leading or lagging A gives direction."
-Coral Cradle Photoresistor,31,GP26,adc,,"ADC0. LDR to 3V3, 10k to GND, junction here. Coral blocks light -> reading drops."
+Elevator Encoder A,24,GP18,digital,,"Mouse scroll wheel quadrature. Internal pullup on. Shares slice 1A with GP2 - harmless, it is a digital input."
+Elevator Encoder B,25,GP19,digital,,"Quadrature - B leading or lagging A gives direction. Shares slice 1B with GP3 - harmless."
+Elevator Encoder COMMON,,GND,digital,,"THE THIRD ENCODER PIN. Mouse wheel encoders are 3-pin: A and B outside, COMMON in the middle -> a Pico GND pin. Miss this and both channels float."
+Coral Cradle Photoresistor,31,GP26,adc,,"ADC0. LDR to 3V3, 10k to GND, junction here. Coral blocks light -> reading drops. Shares slice 5A with GP10 - harmless, it is an ADC input."
 ,,,,,
 # ---- Spare ----------------------------------------------------------------
 SPARE,12,GP9,,4B,"Shares PWM slice 4 with GP8 - safe as digital, do NOT PWM at another frequency."
@@ -70,6 +74,49 @@ MCP23017 GPB4,,,expander,,"Gripper Roller AIN1 (GRIPPER TB6612)"
 MCP23017 GPB5,,,expander,,"Gripper Roller AIN2"
 MCP23017 GPB6,,,expander,,"spare"
 MCP23017 GPB7,,,expander,,"spare"
+MCP23017 VDD,,,expander,,"3V3 - Pico physical pin 36. NOT 5V: its outputs drive TB6612 inputs and it shares the 3.3V I2C bus."
+MCP23017 VSS,,,expander,,"GND - common with everything else."
+MCP23017 RESET,,,expander,,"TIE TO 3V3. Active-low. A floating RESET is an intermittent that looks exactly like a firmware bug."
+MCP23017 A0 A1 A2,,,expander,,"All three to GND -> address 0x20."
+MCP23017 SDA SCL,,,expander,,"The shared bus: Pico pins 1 and 2."
+MCP23017 INTA INTB,,,expander,,"Not wired. They are outputs; safe to leave unconnected."
+,,,,,
+# ============================================================================
+# INA226 - ELEVATOR SERVO CURRENT + PACK VOLTAGE. Address 0x40 (A0/A1 to GND).
+# It measures THE TWO ELEVATOR SERVOS AND NOTHING ELSE. The drivetrain, the
+# mechanism motors and the Pico are deliberately outside its shunt path: a
+# shunt carrying both could not tell a stalled elevator from a hard turn, and
+# the elevator travel limits depend on exactly that distinction.
+#
+#   SHUNT  -> in series with the 2S feed to the elevator servos, high side.
+#             Both elevator servos hang off the load side of it, nothing else.
+#   IN+    -> pack side of the shunt
+#   IN-    -> servo side of the shunt
+#   VBUS   -> battery positive, direct. Pack voltage telemetry, independent of
+#             the shunt path.
+#   VS     -> 3V3      GND -> common      SDA/SCL -> the shared I2C bus
+#   ALERT  -> not wired
+#
+# Because VBUS taps the pack and the shunt sits in the servo feed, the chip's
+# POWER register is meaningless (it multiplies two different nodes). Read bus
+# voltage and shunt current as separate values and ignore power. That is the
+# intended trade: one chip gives pack voltage AND elevator current.
+#
+# *** SHUNT VALUE - the resistor fitted to most breakouts is WRONG here. ***
+# INA226 full-scale differential is +/-81.92mV, 2.5uV per LSB.
+#   0.1 ohm  ("R100", the usual module) saturates at 0.82A - BELOW the stall
+#            current you are trying to detect. Unusable as shipped.
+#   0.02 ohm -> 4.1A full scale, 0.125mA/LSB.
+#   0.01 ohm -> 8.2A full scale, 0.25mA/LSB.  <- recommended for 2x TK320MG
+# Fit 0.01-0.02 ohm and set the firmware CALIBRATION register to match.
+# Common-mode limit is 36V, so 2S is comfortably inside spec.
+# ============================================================================
+INA226 IN+,,,i2c-sensor,,"Pack side of the elevator shunt"
+INA226 IN-,,,i2c-sensor,,"Servo side of the elevator shunt - both TK320MG V+ lines join here"
+INA226 VBUS,,,i2c-sensor,,"Battery positive, direct. Pack voltage only."
+INA226 VS,,,i2c-sensor,,"3V3 (Pico pin 36)"
+INA226 SDA SCL,,,i2c-sensor,,"Shared bus, Pico pins 1 and 2"
+INA226 A0 A1,,,i2c-sensor,,"Both to GND -> address 0x40"
 ,,,,,
 # ============================================================================
 # POWER - rev 2026-09b. TWO RAILS, NOT ONE. The pack feeds the big loads
@@ -77,7 +124,7 @@ MCP23017 GPB7,,,expander,,"spare"
 #
 # 2S LiPo (7.4V nom / 8.4V full)
 #   -> 2S direct       -> LEFT + RIGHT TB6612 VM   (drivetrain N20s - overvolted on purpose)
-#   -> 2S direct       -> Elevator Servo L + R     (TK320MG, rated for 2S)
+#   -> 2S direct       -> INA226 shunt -> Elevator Servo L + R  (TK320MG, 2S-rated)
 #   -> 2S direct       -> INA226 VBUS              (pack voltage telemetry)
 #   -> ESC BEC 5V rail -> Pico VSYS (physical pin 39)
 #   -> ESC BEC 5V rail -> MECH + GRIPPER TB6612 VM
@@ -96,8 +143,11 @@ MCP23017 GPB7,,,expander,,"spare"
 # Never 5V, never the pack. STBY follows VCC, so VCC decides that line's level.
 #
 # V+ IS PER SERVO. The three servos are NOT on the same rail:
-#   Elevator L / R (TK320MG)   -> 2S direct. 2S-rated, and this keeps servo
-#                                 stall current off the Pico's rail entirely.
+#   Elevator L / R (TK320MG)   -> 2S, through the INA226 shunt (see above).
+#                                 2S-rated, and this keeps servo stall current
+#                                 off the Pico's rail entirely. The shunt sees
+#                                 these two servos and nothing else, which is
+#                                 what makes current-sensed travel limits work.
 #   Arm angle (TowerPro 9g)    -> 5V BEC. 4.8-6V part; 2S destroys it.
 # Signal lines stay on the Pico at 3.3V logic regardless of V+, and every
 # servo ground still ties back to a Pico GND pin.
@@ -130,6 +180,66 @@ MCP23017 GPB7,,,expander,,"spare"
 # drivetrain directly, so INA226 sees real sag under drive (useful) and the
 # pack rail carries real motor noise (hence the bulk caps above).
 ,,,,,
+,,,,,
+# ============================================================================
+# PER-BOARD HARNESS - wire one board, tick it off, move on. Pico pin numbers
+# are PHYSICAL (count them on the board). GND = any of 3, 8, 13, 18, 23, 28, 38.
+#
+# --- LEFT TB6612 --- (front left + back left)   VM -> 2S + bulk cap
+#   VCC -> 36 (3V3)    STBY -> 36 (3V3)    GND -> GND
+#   PWMA -> pin 4  (GP2)   AIN1 -> MCP GPA0   AIN2 -> MCP GPA1   AO1/AO2 -> front left motor
+#   PWMB -> pin 6  (GP4)   BIN1 -> MCP GPA2   BIN2 -> MCP GPA3   BO1/BO2 -> back left motor
+#
+# --- RIGHT TB6612 --- (front right + back right)  VM -> 2S + bulk cap
+#   VCC -> 36 (3V3)    STBY -> 36 (3V3)    GND -> GND
+#   PWMA -> pin 5  (GP3)   AIN1 -> MCP GPA4   AIN2 -> MCP GPA5   AO1/AO2 -> front right motor
+#   PWMB -> pin 7  (GP5)   BIN1 -> MCP GPA6   BIN2 -> MCP GPA7   BO1/BO2 -> back right motor
+#
+# --- MECH TB6612 --- (intake + straightinator)    VM -> 5V BEC
+#   VCC -> 36 (3V3)    STBY -> 36 (3V3)    GND -> GND
+#   PWMA -> pin 9  (GP6)   AIN1 -> MCP GPB0   AIN2 -> MCP GPB1   AO1/AO2 -> intake motor
+#   PWMB -> pin 10 (GP7)   BIN1 -> MCP GPB2   BIN2 -> MCP GPB3   BO1/BO2 -> straightinator motor
+#
+# --- GRIPPER TB6612 --- (roller only)             VM -> 5V BEC
+#   VCC -> 36 (3V3)    STBY -> 36 (3V3)    GND -> GND
+#   PWMA -> pin 11 (GP8)   AIN1 -> MCP GPB4   AIN2 -> MCP GPB5   AO1/AO2 -> gripper roller
+#   Channel B unused: leave PWMB/BIN1/BIN2 unconnected, BO1/BO2 open.
+#
+# --- SERVOS --- 3-wire connectors. Signal is 3.3V logic on all three.
+#   Arm angle   signal -> pin 14 (GP10)   V+ -> 5V BEC          GND -> Pico GND
+#   Elevator L  signal -> pin 19 (GP14)   V+ -> INA226 IN- node GND -> Pico GND
+#   Elevator R  signal -> pin 20 (GP15)   V+ -> INA226 IN- node GND -> Pico GND
+#   Run the servo grounds back to the Pico, not only to their supply, or they jitter.
+#
+# --- STATUS LEDS ---
+#   RGB R -> pin 16 (GP12)   G -> pin 17 (GP13)   B -> pin 21 (GP16), resistor per leg.
+#     Assumes COMMON CATHODE (common leg to GND, drive high = on). If the part
+#     is common anode, tie the common leg to 3V3 and the firmware inverts.
+#   RSL   -> pin 22 (GP17) + resistor -> LED -> GND.
+#
+# --- I2C BUS --- SDA pin 1, SCL pin 2, shared by MAG3110 / INA226 / MCP23017.
+#   ONE 4.7k pullup pair to 3V3 for the whole bus. Most breakouts carry their
+#   own pullups - three sets in parallel is ~1.6k, which over-loads the drivers.
+#   Check each module and remove the extras rather than adding a fourth set.
+#
+# --- 3V3 BUDGET --- 4x TB6612 VCC + MCP23017 + MAG3110 + INA226 + pullups is a
+#   few tens of mA. The Pico's regulator has plenty of headroom. Nothing on 3V3
+#   is a motor load; keep it that way.
+,,,,,
+# ============================================================================
+# SOLDER ORDER - each step is testable before the next one buries it.
+#   1. Grounds first. Every board's GND to a Pico GND pin. Verify with a meter.
+#   2. 3V3 rail: TB6612 VCC + STBY (x4), MCP23017 VDD, MAG3110, INA226 VS.
+#   3. I2C: SDA/SCL + one pullup pair. Power up, scan the bus: 0x0E, 0x20, 0x40.
+#      All three must answer BEFORE anything else goes on.
+#   4. MCP23017 -> the 14 direction pins. Toggle each from the REPL and meter it.
+#   5. Pico PWM pins -> the 7 motor PWM inputs. Still no motor power.
+#   6. Power: BEC 5V -> VSYS (pin 39, NEVER pin 40) and MECH/GRIPPER VM.
+#      2S -> LEFT/RIGHT VM (+ bulk caps) and the INA226 shunt -> elevator servos.
+#      METER EVERY RAIL BEFORE CONNECTING THE PICO. See SETUP.md section 0.
+#   7. Motors to the driver outputs, then sensors (encoder, LDR), then LEDs.
+#   8. Re-read the GND warning below before landing ANY direction wire.
+# ============================================================================
 # ============================================================================
 # *** GND WARNING - THIS IS THE BUG THAT COST A WHOLE DEBUG SESSION ***
 # Physical pins 3, 8, 13, 18, 23, 28, 33 and 38 are GROUND. They are not

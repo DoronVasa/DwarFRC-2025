@@ -6,10 +6,13 @@ The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
 "only turned one way" was a wire on a GND pin, see `ARCHITECTURE.md` §13.
 
-**The robot is now being rewired to rev 2026-09**, which adds the intake,
-straightinator, elevator, gripper arm and status LEDs. The firmware in
-`pico/` still matches the OLD wiring and will not run correctly on the new
-harness until Phase 3 lands. `docs/hardware/pinout.csv` is the target.
+**The robot is mechanically complete** and is being wired to pinout rev
+2026-09b — intake, straightinator, elevator, gripper arm and status LEDs.
+The pinout is checked and solder-ready (every physical pin and PWM slice
+verified against the board; per-board harness tables and a solder order
+are at the bottom of the CSV). The firmware in `pico/` still matches the
+OLD wiring and will not run on the new harness until Phase 3 lands;
+`constants.py` gets updated from the CSV once the iron is down.
 
 ## Resolved before implementation
 
@@ -102,8 +105,9 @@ on magnitude instead of elapsed time, and the Qt always-on-top flag name.
       field-oriented transform, automatic robot-oriented fallback.
 - [x] `commands/drive_command.py` — `DriveCommand` as the drivetrain's
       default command, plus heading reset / frame toggle / calibration.
-- [x] **Speed matching** for the 330 vs 120 RPM gear mismatch, with
-      `SPEED_MATCH_ENABLED` to switch it off once the motors match.
+- [x] **Speed matching** for the original 330 vs 120 RPM gear mismatch.
+      Now a no-op — all four corners are 500 RPM — but kept, because the
+      contract it enforces makes any future mismatch self-correcting.
 - [x] Stiction feedforward hooks (`MOTOR_MIN_DUTY`) — plumbed, values
       still 0.0 until measured on the robot.
 - [x] Heading, drive frame, wheel duties and magnetometer health added to
@@ -172,7 +176,9 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
       do not bus all four together.
 - [ ] **Not wired yet.** Both splits are per-device and easy to get wrong
       with the iron in hand; check each driver and each servo against the
-      CSV before power-on.
+      CSV before power-on. `docs/SETUP.md` §0 has the meter-in-hand rail
+      check, and the CSV ends with a solder order that keeps each step
+      testable before the next one buries it.
 - [ ] Bulk caps (100-470uF + 0.1uF) at the LEFT/RIGHT drivers' VM pins.
 
 ### Hardware risks carried into Phase 3
@@ -191,12 +197,15 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
       duty, so expect the low end of the usual N20 range.
 - [ ] Elevator travel limits depend on current sensing. Until that works,
       the elevator can drive itself into its own end stops.
-- [ ] **Decide where the INA226 shunt goes before writing the elevator.**
-      With the elevator servos and the drivetrain on the same pack rail,
-      a shunt in the main pack line cannot tell a stalled servo from a
-      hard turn — the drivetrain is far the louder load. The shunt needs
-      to be in the elevator feed, VBUS tap still on the pack. See
-      `ARCHITECTURE.md` §14 item 7.
+- [x] **INA226 scope — decided.** The shunt sits in the elevator servos'
+      2S feed and carries nothing else; VBUS taps the pack for voltage.
+      The drivetrain is deliberately outside the shunt path, which is what
+      makes a current threshold mean one thing. See `ARCHITECTURE.md` §14
+      item 7 and `PROJECT_CONTEXT.md` § Power.
+- [ ] **Fit the right shunt resistor.** A stock 0.1Ω breakout saturates
+      at 0.82A, below the stall current the travel limits must see. Use
+      0.01Ω (8.2A full scale) or 0.02Ω, and set the calibration register
+      to match the part actually fitted.
 - [ ] **Elevator servo speed changed with the rail.** Continuous-rotation
       servos turn faster on a higher supply, so any rigging or travel
       timing calibrated on 5V is wrong now.
@@ -207,9 +216,9 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
       assumes duty ∝ RPM. Encoders would replace the whole compensation
       layer with closed-loop velocity control and make the assumption
       unnecessary.
-- [ ] Replace the mismatched right-hand N20s. Then set all four
-      `MOTOR_FREE_RPM` equal (or `SPEED_MATCH_ENABLED = False`) and the
-      robot gets its top speed back — currently capped at 120 RPM.
+- [x] ~~Replace the mismatched right-hand N20s.~~ **Done.** Four 500 RPM
+      motors are fitted, `MOTOR_FREE_RPM` is equal across the board, every
+      `speed_scale` is 1.0 and the robot has its full top speed back.
 - [ ] Measure `WHEEL_DIAMETER_M`, `TRACK_WIDTH_M`, `WHEEL_BASE_M` — only
       needed for real odometry or m/s setpoints.
 - [ ] Battery telemetry: needs a divider on a free ADC pin

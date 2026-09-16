@@ -76,10 +76,13 @@ inventing a new one.
   should not accumulate robot-specific code.
 - Check `ROADMAP.md` before adding a mechanism. The drivetrain exists as
   of Phase 2; nothing else does, and no manipulator hardware is built.
-- **Don't "simplify" the speed-matching layer.** The left and right N20s
-  have different gear ratios (330 vs 120 RPM), so equal duty cycles make
-  the robot curve. `TB6612Motor.set()` takes a fraction of the *robot's*
-  top speed, not the motor's, on purpose.
+- **Don't "simplify" the speed-matching layer**, even though it is
+  currently a no-op. All four corners are 500 RPM now, so every scale is
+  1.0 — but the first drivetrain had 330 vs 120 RPM gearboxes and a
+  mecanum base whose wheels disagree curves instead of translating.
+  `TB6612Motor.set()` takes a fraction of the *robot's* top speed, not
+  the motor's, on purpose, and that contract is what makes an unequal
+  entry in `MOTOR_FREE_RPM` self-correcting rather than a mystery.
 
 ## Repo layout
 
