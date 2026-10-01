@@ -10,8 +10,19 @@ signal,physical_pin,gpio,type,pwm_slice,notes
 # ============================================================================
 ,,,,,
 # ---- I2C bus (3 devices share it) -----------------------------------------
-I2C0 SDA,1,GP0,i2c,,"MAG3110 0x0E + INA226 0x40 + MCP23017 0x20. Needs a 4.7k pullup to 3V3."
-I2C0 SCL,2,GP1,i2c,,"Same bus. Needs a 4.7k pullup to 3V3."
+# PULLUPS: ONE pair for the whole bus, not one per device - and this robot
+# already has them. Checked 2026-10: the MAG3110 board carries pullups, the
+# MCP23017 board does too, the INA226 board does not. Two sets in parallel is
+# ~2.4k, inside the 1k-3.5k window for 3.3V at 400kHz. ADD NOTHING.
+# Verify before trusting it: power OFF, meter from SDA to 3V3 on the assembled
+# bus, then SCL to 3V3. Expect roughly 1k-4.7k on each.
+#   under 1k  -> too strong, desolder one board's pair
+#   over 4.7k -> add one 2.2k from that line to 3V3 (one resistor, anywhere)
+# SDA and SCL are open-drain: nothing ever drives them high, the pullups do.
+# With no pullups anywhere the bus floats and scan() finds nothing. The Pico's
+# internal PULL_UP is ~50-80k, ~20x too weak - do not rely on it.
+I2C0 SDA,1,GP0,i2c,,"MAG3110 0x0E + INA226 0x40 + MCP23017 0x20. Pullups already on the MAG and MCP boards - add none."
+I2C0 SCL,2,GP1,i2c,,"Same bus, same story. Route this pair AWAY from motor leads - I2C has no noise immunity."
 ,,,,,
 # ---- Drivetrain PWM (20 kHz) - LEFT/RIGHT TB6612 VM is on 2S, see POWER ----
 Front Left PWM,4,GP2,pwm,1A,"LEFT TB6612 - PWMA"
@@ -29,11 +40,27 @@ Arm Angle Servo,14,GP10,pwm,5A,"TowerPro 9g. Signal only - V+ from the 5V BEC, c
 Elevator Servo L,19,GP14,pwm,7A,"TK320MG continuous rotation. Signal only - V+ from 2S DIRECT, not the BEC. Common GND."
 Elevator Servo R,20,GP15,pwm,7B,"TK320MG continuous rotation. Signal only - V+ from 2S DIRECT, not the BEC. Common GND."
 ,,,,,
-# ---- Status LEDs ----------------------------------------------------------
-RGB Red,16,GP12,pwm,6A,"1 kHz for brightness mixing. Resistor per leg."
-RGB Green,17,GP13,pwm,6B,"1 kHz"
-RGB Blue,21,GP16,pwm,0A,"1 kHz"
-RSL,22,GP17,digital,,"Robot Safety Light. Solid when disabled, 1Hz blink when enabled."
+# ---- Status LEDs - TWO RGB LEDs, one pin per leg (rev 2026-10) -------------
+# Both LEDs always show the same colour, but each leg gets its OWN Pico pin so
+# each pin sources ~3-4mA instead of ~7mA. That keeps every pad inside the
+# default 4mA drive strength: no register poking, no voltage droop, predictable
+# brightness. Six legs, six pins, six resistors - one per leg, never shared.
+# LED 2's three pins are deliberately in the physical 21-40 block (closer to
+# where it mounts). Only three PWM-capable channels exist up there; LED 1 takes
+# what is left lower down.
+RGB1 Red,16,GP12,pwm,6A,"LED 1. 1 kHz. 330R. Slice 6A - see the RED PAIR note below."
+RGB1 Green,17,GP13,pwm,6B,"LED 1. 1 kHz. 100R."
+RGB1 Blue,12,GP9,pwm,4B,"LED 1. 100R. Runs at 20 kHz, not 1 kHz - slice 4 is shared with Gripper Roller PWM. Same duty = same brightness, the frequency is invisible."
+RGB2 Red,34,GP28,pwm,6A,"LED 2. 1 kHz. 330R. Also slice 6A - see the RED PAIR note. Costs ADC2; GP27/ADC1 is still free."
+RGB2 Green,21,GP16,pwm,0A,"LED 2. 1 kHz. 100R."
+RGB2 Blue,22,GP17,pwm,0B,"LED 2. 1 kHz. 100R."
+RSL,29,GP22,digital,,"Robot Safety Light. MOVED from pin 22 - LED 2 needed that slice. Solid when disabled, 1Hz blink when enabled. Plain digital, 220R. Do NOT PWM this pin: slice 3A shares a compare register with Intake PWM, so it would output the intake's duty."
+# *** RED PAIR: GP12 and GP28 are both slice 6, channel A - ONE compare
+# register. Both pins therefore output the SAME duty, always, in hardware.
+# Here that is the feature: identical red on both LEDs for free, with the
+# current split across two pads. The limitation to know: the two LEDs can
+# never show different RED values. Green and blue are independent channels,
+# so firmware must write those twice (same value) to keep the LEDs matched.
 ,,,,,
 # ---- Sensors --------------------------------------------------------------
 Elevator Encoder A,24,GP18,digital,,"Mouse scroll wheel quadrature. Internal pullup on. Shares slice 1A with GP2 - harmless, it is a digital input."
@@ -41,14 +68,11 @@ Elevator Encoder B,25,GP19,digital,,"Quadrature - B leading or lagging A gives d
 Elevator Encoder COMMON,,GND,digital,,"THE THIRD ENCODER PIN. Mouse wheel encoders are 3-pin: A and B outside, COMMON in the middle -> a Pico GND pin. Miss this and both channels float."
 Coral Cradle Photoresistor,31,GP26,adc,,"ADC0. LDR to 3V3, 10k to GND, junction here. Coral blocks light -> reading drops. Shares slice 5A with GP10 - harmless, it is an ADC input."
 ,,,,,
-# ---- Spare ----------------------------------------------------------------
-SPARE,12,GP9,,4B,"Shares PWM slice 4 with GP8 - safe as digital, do NOT PWM at another frequency."
-SPARE,15,GP11,,5B,"Shares slice 5 with the arm servo - safe as digital."
-SPARE,26,GP20,,2A,"Free"
-SPARE,27,GP21,,2B,"Free"
-SPARE,29,GP22,,3A,"Free"
-SPARE,32,GP27,adc,5B,"ADC1 - free"
-SPARE,34,GP28,adc,6A,"ADC2 - free"
+# ---- Spare - 4 left, and NONE of them can carry an independent PWM ---------
+SPARE,15,GP11,,5B,"Digital only. Slice 5 is locked to 50Hz by the arm servo - an LED here would flicker."
+SPARE,26,GP20,,2A,"Digital only. Slice 2A compare register belongs to Back Left PWM."
+SPARE,27,GP21,,2B,"Digital only. Slice 2B compare register belongs to Back Right PWM."
+SPARE,32,GP27,adc,5B,"ADC1 - the last free analog input. Digital or ADC only; slice 5 is 50Hz."
 ,,,,,
 # ============================================================================
 # MCP23017 I2C GPIO EXPANDER - all 14 motor DIRECTION pins live here.
@@ -211,16 +235,30 @@ INA226 A0 A1,,,i2c-sensor,,"Both to GND -> address 0x40"
 #   Elevator R  signal -> pin 20 (GP15)   V+ -> INA226 IN- node GND -> Pico GND
 #   Run the servo grounds back to the Pico, not only to their supply, or they jitter.
 #
-# --- STATUS LEDS ---
-#   RGB R -> pin 16 (GP12)   G -> pin 17 (GP13)   B -> pin 21 (GP16), resistor per leg.
-#     Assumes COMMON CATHODE (common leg to GND, drive high = on). If the part
-#     is common anode, tie the common leg to 3V3 and the firmware inverts.
-#   RSL   -> pin 22 (GP17) + resistor -> LED -> GND.
+# --- STATUS LEDS --- two RGB LEDs, SIX resistors, one per leg, NEVER shared.
+#   RGB LED 1:  R -> pin 16 (GP12) via 330R
+#               G -> pin 17 (GP13) via 100R
+#               B -> pin 12 (GP9)  via 100R
+#   RGB LED 2:  R -> pin 34 (GP28) via 330R
+#               G -> pin 21 (GP16) via 100R
+#               B -> pin 22 (GP17) via 100R
+#   RSL:        pin 29 (GP22) -> 220R -> LED -> GND
+#   Both LEDs COMMON CATHODE: each common leg to a Pico GND pin, drive high = on.
+#   If the part is common anode, common leg to 3V3 and the firmware inverts.
+#   NEVER put two LED legs on one resistor. An LED's current rises exponentially
+#   with Vf, so a 0.1V part-to-part difference makes one hog the current: one
+#   bright, one dim, and the hot one gets worse. One resistor per leg, always.
+#   Series is not an option either - two reds need 4.0V and two greens 6.0V,
+#   both above the 3.3V rail, so they would simply never light.
+#   Green and blue have only ~0.3V of headroom on 3.3V (Vf approx 3.0V), so
+#   their brightness depends more on part tolerance than on the resistor.
+#   Expect them dimmer than red and balance it in software with duty cycle.
 #
 # --- I2C BUS --- SDA pin 1, SCL pin 2, shared by MAG3110 / INA226 / MCP23017.
-#   ONE 4.7k pullup pair to 3V3 for the whole bus. Most breakouts carry their
-#   own pullups - three sets in parallel is ~1.6k, which over-loads the drivers.
-#   Check each module and remove the extras rather than adding a fourth set.
+#   Pullups: ONE pair for the whole bus. This robot already has them (MAG board
+#   and MCP board both carry a pair; the INA226 board does not), giving ~2.4k.
+#   ADD NOTHING - just confirm with the power-off meter check at the top of this
+#   file. Route SDA/SCL away from motor leads and keep the run short.
 #
 # --- 3V3 BUDGET --- 4x TB6612 VCC + MCP23017 + MAG3110 + INA226 + pullups is a
 #   few tens of mA. The Pico's regulator has plenty of headroom. Nothing on 3V3
@@ -237,7 +275,10 @@ INA226 A0 A1,,,i2c-sensor,,"Both to GND -> address 0x40"
 #   6. Power: BEC 5V -> VSYS (pin 39, NEVER pin 40) and MECH/GRIPPER VM.
 #      2S -> LEFT/RIGHT VM (+ bulk caps) and the INA226 shunt -> elevator servos.
 #      METER EVERY RAIL BEFORE CONNECTING THE PICO. See SETUP.md section 0.
-#   7. Motors to the driver outputs, then sensors (encoder, LDR), then LEDs.
+#   7. Motors to the driver outputs, then sensors (encoder, LDR).
+#   7b. LEDs last: six resistors for the two RGBs (one per leg), 220R for the
+#       RSL, commons to GND. Check the I2C meter reading at the top of this
+#       file while you are at it - it is a power-off measurement.
 #   8. Re-read the GND warning below before landing ANY direction wire.
 # ============================================================================
 # ============================================================================

@@ -34,9 +34,10 @@ is the work to catch it up — start there.
 
 Two things a new agent should not re-derive:
 
-- The component list needs 33 GPIO and the Pico 2 W has 26. The 14 motor
-  direction pins therefore live on an **MCP23017 I2C expander**. See
-  `PROJECT_CONTEXT.md` § "The GPIO budget problem".
+- The component list needs 36 GPIO and the Pico 2 W has 26. The 14 motor
+  direction pins therefore live on an **MCP23017 I2C expander**, leaving
+  22 native pins used and 4 spare — none of which can carry an independent
+  PWM. See `PROJECT_CONTEXT.md` § "The GPIO budget problem".
 - A motor that drove one way and read 0V the other cost a long debug and
   two needlessly replaced TB6612s. It was a wire on a **GND pin**. Read
   `ARCHITECTURE.md` §13 before debugging any motor channel.

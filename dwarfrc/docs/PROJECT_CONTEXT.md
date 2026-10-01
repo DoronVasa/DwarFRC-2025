@@ -32,12 +32,13 @@ orientation perpendicular to the intake, then feeds the cradle.
 
 ### The GPIO budget problem, and the expander
 
-The component list needs **33 GPIO**. The Pico 2 W has **26**. That is
-not a near miss and no amount of pin shuffling closes it.
+The component list needs **36 GPIO** (two RGB LEDs, one pin per leg).
+The Pico 2 W has **26**. That is not a near miss and no amount of pin
+shuffling closes it.
 
 Resolution: the **14 motor direction pins move to an MCP23017 I2C
 expander** (address 0x20, on the existing I2C bus, so it costs zero
-Pico pins). That brings native usage to **19 pins with 7 spare**.
+Pico pins). That brings native usage to **22 pins with 4 spare**.
 
 Direction pins are the right thing to move: they are pure digital, they
 change rarely (only on a reversal), and I2C latency at 400kHz is tens of
@@ -62,11 +63,31 @@ separate slices:
 
 | Slice | Frequency | Users |
 |---|---|---|
-| 1, 2, 3, 4 | 20 kHz | 7 motor PWM pins |
+| 1, 2, 3 | 20 kHz | 6 motor PWM pins |
+| 4 | 20 kHz | gripper roller PWM (4A) + LED 1 blue (4B) |
 | 5, 7 | 50 Hz | 3 servos |
-| 0, 6 | 1 kHz | RGB LED |
+| 0, 6 | 1 kHz | the other 5 RGB legs |
 
 `constants.check_pwm_conflicts()` guards the first rule at boot.
+
+Two consequences of how tight this is, both load-bearing:
+
+- **LED 1's blue leg runs at 20 kHz**, not 1 kHz, because slice 4's
+  frequency is already set by the gripper roller. Brightness depends on
+  duty, not frequency, so this is invisible — but it is why that one leg
+  cannot move to the 1 kHz group.
+- **The two LEDs' red legs share one compare register** (GP12 and GP28
+  are both slice 6 channel A). They output the same duty in hardware,
+  which is exactly what is wanted here — identical colour, current split
+  across two pads — but it means red can *never* differ between the two
+  LEDs. Green and blue are independent channels and firmware writes them
+  twice with the same value.
+
+Of the four spare pins, **none can carry an independent PWM**: GP11 and
+GP27 sit on the 50 Hz servo slice, and GP20/GP21 share compare registers
+with drivetrain motors. They are digital-or-ADC only. If a future
+mechanism needs real PWM, the expander or a PCA9685 is the answer, not a
+spare pin.
 
 ### MAG3110 interrupt pin — not wired, deliberately
 
