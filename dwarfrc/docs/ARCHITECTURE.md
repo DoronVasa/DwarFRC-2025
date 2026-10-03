@@ -2,10 +2,10 @@
 
 Status: **Phases 1-2 implemented and working, but on the robot's PREVIOUS
 harness. The rewire is finished (rev 2026-10, as built, and first power-up
-passed) and the firmware is partway caught up** — the pin map and the
-MCP23017 direction pins are done (§15), so the drivetrain matches the
-harness but has not been driven on it yet. §14 lists what else must
-change, and `ROADMAP.md` Phase 3 is that work in order. The
+passed) and the drivetrain works on it** — the pin map and the MCP23017
+direction pins are done (§15) and the robot drives correctly (2026-10b).
+The other mechanisms have no code yet: §14 lists what else must change,
+and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
 left to drift — see `ROADMAP.md` for what's built vs. planned.
@@ -805,10 +805,11 @@ PWM slice and channel (1B), and moving encoder B from GP19 to the spare
 GP20 (pin 26). `constants.DAMAGED_GPIO` lists GP3, and
 `check_pin_claims()` refuses any use of it.
 
-Not fully confirmed at the time of the fix: the isolation test (unsolder
-the wire at the TB6612 and drive the bare pin low) was skipped in favour
-of the rewire. If front right still ignores duty on GP19, the pin was not
-the whole story and the RIGHT TB6612's PWMA input is next.
+**Confirmed by the fix:** the isolation test (unsolder the wire at the
+TB6612 and drive the bare pin low) was skipped in favour of the rewire,
+but on GP19 front right is proportional like the other three wheels
+(2026-10b). The same wire, driver and motor work from a healthy pin, so
+the RIGHT TB6612 was never at fault — GP3 was the whole story.
 
 ### How it was found, and what misled
 

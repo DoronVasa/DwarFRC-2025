@@ -46,13 +46,15 @@ mecanum drivetrain) worked on the robot's *previous* harness. The rewire
 added an intake, straightinator, elevator, roller gripper arm, two status
 RGB LEDs and an RSL.
 
-**The firmware is partway caught up.** `constants.py` now holds the
-rev 2026-10b pin map (checked against `pinout.csv` by the host tests), and
-the drivetrain's direction pins run through the MCP23017 — so the
-drivetrain is ready for bring-up on the new harness (`docs/SETUP.md` §6b),
-which has not been done yet. Servos, mechanisms, LEDs and the INA226 have
-pins in `constants.py` but no code. Phase 3 in `ROADMAP.md` lists the rest
-in dependency order. Start there.
+**The drivetrain works on the new harness** (2026-10b): `constants.py`
+holds the rev 2026-10b pin map (checked against `pinout.csv` by the host
+tests), the direction pins run through the MCP23017, and all four wheels
+drive correctly from the driver station. Everything else — intake,
+straightinator, cradle, elevator, arm, gripper, LEDs, RSL, INA226 — has
+pins in `constants.py` but no code. `ROADMAP.md` Phase 3 sets the order:
+coral path first, then the scoring mechanisms, then the lights. **Each
+mechanism's behaviour is specified by the human before it is written** —
+ask, don't infer it from the hardware.
 
 Five things a new agent should not re-derive:
 

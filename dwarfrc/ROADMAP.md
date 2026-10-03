@@ -1,6 +1,6 @@
 # Roadmap
 
-## Status: BUILT AND POWERED ON (2026-10). Software and testing is all that is left.
+## Status: BUILT, DRIVETRAIN WORKING on the new harness (2026-10b). Mechanisms next.
 
 The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
@@ -18,12 +18,13 @@ blocking any of the work below.
 
 Pico software is managed in **Thonny** (`docs/SETUP.md` §1).
 
-Everything remaining is software. **The firmware now matches the
-harness for the drivetrain:** `constants.py` holds the rev 2026-10b pin map
-and the direction pins run through the MCP23017 (Phase 3, items 1-2,
-2026-10). Nothing has been driven on the new harness yet — the §6b
-bring-up below is the next thing to do on the robot. Everything else on
-the new harness (servos, mechanisms, LEDs, INA226) has pins but no code.
+Everything remaining is software. **The drivetrain works on the new
+harness (2026-10b):** driven from the driver station, all four wheels
+respond proportionally and in the right direction. `constants.py` holds the
+rev 2026-10b pin map and the direction pins run through the MCP23017.
+Everything else on the robot (intake, straightinator, cradle, elevator,
+arm, gripper, LEDs, RSL, INA226) has pins in `constants.py` but no code
+yet. The order for it is set below: three steps, mechanisms first.
 
 ## Resolved before implementation
 
@@ -180,22 +181,55 @@ Do them in order; each depends on the one before.
       to GP19 (same slice and channel), encoder B to GP20; GP3 is in
       `constants.DAMAGED_GPIO` and refused by the boot guard.
       `ARCHITECTURE.md` §16.
-- [ ] **Drivetrain bring-up on the new harness** (`docs/SETUP.md` §6b):
-      `mb.bus()`, `mb.sweep()` and `mb.sweep(duty=0.25)` first — every
-      wheel proportional at quarter duty, front right on GP19 especially —
-      then `MOTOR_INVERTED` for all four wheels (all-`False` was verified
-      on the old harness only), `MAG_HEADING_SIGN`, hard-iron calibration,
-      `MOTOR_MIN_DUTY`.
-- [ ] **Servo HAL.** Two kinds, and they should not share a class: the
-      elevator's TK320MGs are continuous-rotation (take a *speed*), the
-      arm's 9g is positional (takes an *angle*).
+- [x] **Drivetrain driving on the new harness — 2026-10b.** Driven from
+      the driver station on the rev 2026-10b wiring: all four wheels
+      proportional and turning the right way, so `MOTOR_INVERTED`
+      (all-`False`) holds on the new harness, and front right behaving on
+      GP19 confirms the §16 diagnosis — the pin was the whole fault.
+- [ ] **Rest of the `docs/SETUP.md` §6b bring-up**, not yet recorded as
+      done on the new harness: `MAG_HEADING_SIGN`, hard-iron calibration
+      (the current `MAG_HARD_IRON` values are from the old harness), the
+      90° field-oriented check, and `MOTOR_MIN_DUTY` on 2S.
+
+### The rest of Phase 3, in the order chosen (2026-10b)
+
+Three steps, decided by the human. **Each mechanism's behaviour is
+described by the human before its code is written** — the design is
+theirs, not inferred from the hardware.
+
+**Step 1 — Intake, Straightinator, Coral Cradle.** The coral path: three
+mechanisms that work together and need nothing new in the HAL — two DC
+motors on the already-proven TB6612 + expander path, and one ADC input.
+
 - [ ] **Split `constants.MOTORS`** into drivetrain and mechanism groups;
       `build_drive_motors()` currently assumes it is drivetrain-only. The
       mechanism drivers (`MECH_DRIVER`, `GRIPPER_DRIVER`) are already in
       `constants.DRIVERS`; their channels just have no motor names yet.
-- [ ] **Subsystems**, roughly in order of usefulness: Intake,
-      Straightinator, Coral Cradle (photoresistor → "coral present"),
-      Elevator (encoder + INA226 current limits), Roller Gripper Arm.
+      Mechanism motors run on the 5V BEC, so their `MOTOR_FREE_RPM` /
+      `MOTOR_MIN_DUTY` are not comparable with the drivetrain's.
+- [ ] **Intake** subsystem (MECH TB6612 A).
+- [ ] **Straightinator** subsystem (MECH TB6612 B).
+- [ ] **Coral Cradle** — sensor-only: photoresistor on GP26 → "coral
+      present". No filter cap is fitted; see the LDR risk below.
+- [ ] Their logical actions in `bindings.json` and `robot_container.py`.
+
+**Step 2 — Elevator, Arm, Gripper.** The scoring end, and the step with
+all the new hardware support.
+
+- [ ] **Servo HAL.** Two kinds, and they should not share a class: the
+      elevator's TK320MGs are continuous-rotation (take a *speed*), the
+      arm's 9g is positional (takes an *angle*).
+- [ ] **Elevator encoder** reading (quadrature on GP18/GP20).
+- [ ] **INA226** driver: elevator servo current for the travel limits,
+      and pack voltage into telemetry (replaces the never-wired battery
+      divider; `BATTERY_ADC_PIN` can go).
+- [ ] **Elevator** subsystem — encoder for position, current for
+      contact, and losing I2C must mean "elevator disabled", never "limits
+      never trip" (`ARCHITECTURE.md` §14 item 7).
+- [ ] **Arm** (angle servo) and **Gripper** roller (GRIPPER TB6612 A).
+
+**Step 3 — Status LEDs and RSL.**
+
 - [ ] **RSL** — solid when disabled, 1Hz blink when enabled, in sync with
       the Pico's onboard LED. Must be driven from the same state the
       failsafe uses, not a separate flag.
@@ -206,8 +240,6 @@ Do them in order; each depends on the one before.
       6A) so they are identical in hardware; green and blue need the same
       value written twice. LED 1's blue runs at 20kHz, the rest at 1kHz.
       Note the asymmetry with the RSL, which is active high.
-- [ ] **INA226** pack voltage into telemetry (replaces the never-wired
-      battery divider; `BATTERY_ADC_PIN` can go).
 
 ### Verified in host-side testing (Phase 3 so far)
 

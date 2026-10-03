@@ -174,9 +174,8 @@ MOTORS = {
 # Per-motor inversion. On a mirrored drivebase one side is normally
 # inverted; which side depends on how the leads are landed, so these are
 # unverified until each wheel has been watched individually.
-# All-False was verified on the PREVIOUS harness. The rewire moved every
-# IN pin to the expander and re-landed the drivers, so treat these as
-# unverified again until SETUP.md 6b step 1 has been redone.
+# All-False verified on the rev 2026-10b harness by driving the robot
+# from the driver station (all four wheels turn the right way).
 # BRING-UP: see docs/SETUP.md "Drivetrain bring-up" for the one-wheel-at-
 # a-time procedure that sets these correctly.
 MOTOR_INVERTED = {
