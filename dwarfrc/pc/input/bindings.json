@@ -25,8 +25,8 @@
     "options": "reset_field_forward",
     "triangle": "toggle_field_oriented",
     "create": "calibrate_heading",
-    "r2_button": "intake_coral",
-    "r1": "unjam_coral",
+    "l2_button": "intake_coral",
+    "l1": "unjam_coral",
     "dpad_down": "reset_state"
   },
   "fallback_axis_map": {

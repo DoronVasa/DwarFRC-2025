@@ -297,19 +297,19 @@ DRIVE_MIN_OUTPUT = 0.0           # below this magnitude, output is zeroed
 # Inversion: True flips that motor's direction. BRING-UP: hold R2 on blocks
 # and watch each motor - anything pushing coral OUT gets flipped here.
 MECHANISM_INVERTED = {
-    "intake": False,
+    "intake": True,
     "straightinator": False,
 }
 
 # R2 held: pull coral in. Only while the robot is EMPTY.
-INTAKE_SPEED = 0.2
+INTAKE_SPEED = 0.4
 STRAIGHTINATOR_SPEED = 1.0
 
 # The moment the cradle flags a coral, both run backwards for this long -
 # so if two coral came in at once, the first stays in the cradle and the
 # second is spat back out. R2 cannot interrupt it.
 PICKUP_REVERSE_MS = 1000
-PICKUP_REVERSE_INTAKE_SPEED = 0.2
+PICKUP_REVERSE_INTAKE_SPEED = 0.4
 PICKUP_REVERSE_STRAIGHTINATOR_SPEED = 1.0
 
 # R1 held: manual unjam, both backwards. Separate from the pickup reverse
@@ -357,7 +357,7 @@ ELEVATOR_SERVO_R_PIN = 15        # physical pin 20 - TK320MG, takes a SPEED
 # every duty is inverted and duty_u16(0) is FULL brightness. The RSL is a
 # discrete LED wired the other way round, active high. Whatever drives
 # these reads the polarity from here instead of hard-coding it.
-RGB_PWM_FREQ_HZ = 1000
+RGB_PWM_FREQ_HZ = 500
 RGB_ACTIVE_LOW = True
 RGB1_PINS = {"r": 12, "g": 13, "b": 9}     # physical pins 16, 17, 12
 RGB2_PINS = {"r": 28, "g": 16, "b": 17}    # physical pins 34, 21, 22
