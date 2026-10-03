@@ -187,9 +187,9 @@ MECHANISM_MOTORS = {
 # a-time procedure that sets these correctly.
 MOTOR_INVERTED = {
     "front_left": False,
-    "back_left": False,
-    "front_right": False,
-    "back_right": False,
+    "back_left": True,
+    "front_right": True,
+    "back_right": True,
 }
 
 # Motor brake behaviour on stop(). True = short brake (both IN pins high),
@@ -260,8 +260,8 @@ MAG_HEADING_OFFSET_DEG = 0.0     # mounting rotation of the sensor vs chassis
 # Produced by the in-robot calibration routine (hold the calibrate
 # binding and spin the robot slowly through two full turns); the values
 # it prints go here.
-MAG_HARD_IRON = {"x": -448.0, "y": 853.0}
-MAG_SOFT_IRON = {"x": 0.926, "y": 1.0868}
+MAG_HARD_IRON = {"x": -1167.0, "y": 1070.0}
+MAG_SOFT_IRON = {"x": 1.0206, "y": 0.9802}
 
 # Heading low-pass, applied to the unit vector so it is wrap-safe.
 # 1.0 = no filtering, lower = smoother and laggier.
