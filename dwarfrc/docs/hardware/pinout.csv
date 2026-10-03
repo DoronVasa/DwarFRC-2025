@@ -1,4 +1,7 @@
-# DwarFRC pinout - rev 2026-10. AS BUILT: this is what is physically soldered.
+# DwarFRC pinout - rev 2026-10b. AS BUILT: this is what is physically soldered.
+# 2026-10b: Front Right PWM moved GP3 -> GP19 (pin 5 -> 25) because GP3's output
+# is damaged, and Elevator Encoder B moved GP19 -> GP20 (pin 25 -> 26) to make
+# room. GP3 is now unconnected and must never be used. ARCHITECTURE.md S16.
 # Bare connection map only: what connects to what, nothing else. If you need
 # resistor values, power rails, chip support pins, solder order or the reasons
 # behind any of it, read harness_build_guide.csv instead.
@@ -13,7 +16,7 @@ physical_pin,gpio,signal,connects_to
 1,GP0,I2C0 SDA,"MAG3110 + INA226 + MCP23017 (shared bus)"
 2,GP1,I2C0 SCL,"MAG3110 + INA226 + MCP23017 (shared bus)"
 4,GP2,Front Left PWM,LEFT TB6612 PWMA
-5,GP3,Front Right PWM,RIGHT TB6612 PWMA
+25,GP19,Front Right PWM,RIGHT TB6612 PWMA
 6,GP4,Back Left PWM,LEFT TB6612 PWMB
 7,GP5,Back Right PWM,RIGHT TB6612 PWMB
 9,GP6,Intake PWM,MECH TB6612 PWMA
@@ -28,16 +31,16 @@ physical_pin,gpio,signal,connects_to
 21,GP16,RGB2 Green,RGB LED 2 green leg
 22,GP17,RGB2 Blue,RGB LED 2 blue leg
 24,GP18,Elevator Encoder A,Mouse wheel encoder A
-25,GP19,Elevator Encoder B,Mouse wheel encoder B
+26,GP20,Elevator Encoder B,Mouse wheel encoder B
 29,GP22,RSL,Robot Safety Light
 31,GP26,Coral Cradle Photoresistor,LDR divider junction (ADC0)
 34,GP28,RGB2 Red,RGB LED 2 red leg
 36,3V3(OUT),3V3 rail,"4x TB6612 VCC+STBY, MCP23017, MAG3110, INA226, both RGB commons"
 39,VSYS,5V in,ESC BEC 5V output
 15,GP11,SPARE,-
-26,GP20,SPARE,-
 27,GP21,SPARE,-
 32,GP27,SPARE,-
+5,GP3,DAMAGED,"Not connected. Output cannot drive low - never use"
 "3, 8, 13, 18, 23, 28, 33, 38",GND,Ground,"Every board's ground returns here"
 #
 # MCP23017 EXPANDER SIDE (I2C 0x20) - all 14 motor direction pins

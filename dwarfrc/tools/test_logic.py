@@ -77,9 +77,16 @@ bad = [(sig, gp(pin), csv_pins.get(sig)) for sig, pin in OTHER if csv_pins.get(s
 check("servos, LEDs, RSL, encoder, LDR and I2C match the CSV", bad == [])
 for m in bad: print("   ->", m)
 csv_gpio = set(v for k, v in csv_pins.items() if v.startswith("GP") and v[2:].isdigit()
-               and k != "SPARE")
+               and k not in ("SPARE", "DAMAGED"))
 check("constants claim exactly the native pins the CSV uses (22)",
       set(gp(g) for _, g in constants.pin_claims()) == csv_gpio and len(csv_gpio) == 22)
+csv_damaged = set()
+with open(os.path.join(ROOT, "docs/hardware/pinout.csv")) as f:
+    for row in csv.reader(line for line in f if not line.startswith("#")):
+        if len(row) >= 3 and row[2] == "DAMAGED":
+            csv_damaged.add(row[1])
+check("pins the CSV marks DAMAGED are exactly constants.DAMAGED_GPIO (GP3)",
+      csv_damaged == set(gp(g) for g in constants.DAMAGED_GPIO) == {"GP3"})
 addr = {}                                    # addresses live in their own table
 with open(os.path.join(ROOT, "docs/hardware/pinout.csv")) as f:
     for row in csv.reader(line for line in f if not line.startswith("#")):
@@ -92,7 +99,7 @@ check("I2C addresses match the CSV (MAG 0x0E, MCP 0x20, INA 0x40)",
 print("\n== pin map guards ==")
 pw = constants.check_pwm_conflicts()
 for c in pw: print("   ->", c)
-check("no PWM slice conflicts in the rev 2026-10 map", pw == [])
+check("no PWM slice conflicts in the rev 2026-10b map", pw == [])
 pc_ = constants.check_pin_claims()
 for c in pc_: print("   ->", c)
 check("no GPIO or expander bit claimed twice", pc_ == [])
@@ -118,6 +125,9 @@ check("guard is real: one expander bit on two motors caught",
       any("GPA0" in w for w in r))
 r = with_patch(constants, "RSL_PIN", 25, constants.check_pin_claims)
 check("guard is real: a radio-owned GPIO caught", any("GP25" in w for w in r))
+r = with_patch(constants.RIGHT_DRIVER, "pwm_a", 3, constants.check_pin_claims)
+check("guard is real: putting front right back on damaged GP3 is caught",
+      any("GP3" in w and "damaged" in w for w in r))
 r = with_patch(constants, "RSL_PIN", 2, constants.check_pin_claims)
 check("guard is real: a GPIO claimed twice caught", any("GP2 claimed" in w for w in r))
 

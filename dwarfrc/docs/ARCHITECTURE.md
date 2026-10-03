@@ -607,8 +607,9 @@ front of you. Items 1 and 2 are **done** (2026-10, see §15); the rest are
 not. In order:
 
 1. ~~**`constants.py` pin numbers**~~ — **done.** Every motor PWM pin
-   moved; the drivetrain PWM pins are now GP2/GP3/GP4/GP5. The whole map
-   was transcribed, not just the drivetrain.
+   moved; the drivetrain PWM pins are now GP2/GP19/GP4/GP5 (front right
+   was GP3 until it turned out damaged, §16). The whole map was
+   transcribed, not just the drivetrain.
 2. ~~**Direction pins move to an MCP23017 I2C expander.**~~ — **done.**
    `TB6612Motor` takes output-bit objects instead of constructing
    `Pin(in1)`/`Pin(in2)`, so a direction bit can live on a native Pin or
@@ -777,3 +778,67 @@ pico/subsystems/drivetrain.py # takes bus + expander; logs expander edges
 pico/constants.py             # rev 2026-10 pin map + guards
 tools/motor_bench.py          # IN pins via the expander; mb.bus()
 ```
+
+## 16. Postmortem — "front right goes to full speed at any command"
+
+The second time a single motor channel fooled the obvious tests. Read
+alongside §13.
+
+### Symptom
+
+Through the driver station, front right went to full speed at the
+slightest stick movement and stopped at zero; the other three wheels
+were proportional. `mb.sweep()` passed: every wheel, both directions.
+
+### What it was
+
+**GP3's output stage is damaged: it drives high but not low.** Told to
+output low it sat at ~2.5V. As a 20 kHz PWM output it therefore spent the
+"off" part of every cycle at ~2.5V instead of 0V, and the TB6612 read the
+line as permanently high — so speed came from the direction pins alone:
+any non-zero command meant full speed, zero meant brake. The cause of the
+damage is unknown. GP3 has a history: under the old harness it was
+driven as a direction pin through the §13 period.
+
+Fixed by moving front-right PWM to **GP19 (physical pin 25)**, the same
+PWM slice and channel (1B), and moving encoder B from GP19 to the spare
+GP20 (pin 26). `constants.DAMAGED_GPIO` lists GP3, and
+`check_pin_claims()` refuses any use of it.
+
+Not fully confirmed at the time of the fix: the isolation test (unsolder
+the wire at the TB6612 and drive the bare pin low) was skipped in favour
+of the rewire. If front right still ignores duty on GP19, the pin was not
+the whole story and the RIGHT TB6612's PWMA input is next.
+
+### How it was found, and what misled
+
+1. **Firmware ruled out first.** A host simulation gave all four wheels
+   identical duties, and a register dump on the robot showed slice 1
+   exactly as intended (`TOP=7499` = 20 kHz, `B=1875` = 25%, not
+   inverted). The firmware was asking for the right thing.
+2. **A meter on DC volts reads PWM as its average.** At 25% duty both
+   ends of the line read ~2.5V instead of ~0.8V — the wire was fine, the
+   signal on it was not.
+3. **The decisive test was static:** `Pin(3, Pin.OUT, value=0)` read
+   ~2.5V; `value=1` read 3.3V. An output that cannot reach 0V is the pin.
+4. **Red herring: RP2350 floating inputs.** A pin read as an input with
+   nothing driving it (or with only the internal pull-down) can float to
+   ~2.2V and read `1` — a known RP2350 erratum. That produced a `1` in one
+   readback and `0` in the next, and it briefly suggested an external
+   source holding the line high. On this chip, an input reading `1` is
+   not proof that something outside drives the pin.
+
+### Rules adopted
+
+1. **Test motors at partial duty, not only full.** At 100% duty there is
+   no "off" phase, so a pin that cannot drive low looks perfect.
+   `SETUP.md` §6b step 0 now runs `mb.sweep(duty=0.25)` too.
+2. **To test a suspect output, drive it statically low and high and
+   measure.** It is the cheapest test that separates "pin" from
+   "everything downstream".
+3. **Do not trust a floating-input readback on an RP2350.** Drive the
+   pin, or measure it with a meter, instead.
+4. **A broken pin is recorded in the pin map, not just worked around.**
+   `DAMAGED_GPIO` makes the guard reject it, so nobody "tidies" a wire
+   back onto it later.
+

@@ -19,7 +19,7 @@ blocking any of the work below.
 Pico software is managed in **Thonny** (`docs/SETUP.md` §1).
 
 Everything remaining is software. **The firmware now matches the
-harness for the drivetrain:** `constants.py` holds the rev 2026-10 pin map
+harness for the drivetrain:** `constants.py` holds the rev 2026-10b pin map
 and the direction pins run through the MCP23017 (Phase 3, items 1-2,
 2026-10). Nothing has been driven on the new harness yet — the §6b
 bring-up below is the next thing to do on the robot. Everything else on
@@ -175,10 +175,17 @@ Do them in order; each depends on the one before.
   The two items above are all the §6b drivetrain bring-up depends on, so
   it can happen now, ahead of the servo work.
 
+- [x] **GP3 found damaged, 2026-10b.** Front right ran full speed at any
+      command: GP3 drives high but cannot drive low. Front-right PWM moved
+      to GP19 (same slice and channel), encoder B to GP20; GP3 is in
+      `constants.DAMAGED_GPIO` and refused by the boot guard.
+      `ARCHITECTURE.md` §16.
 - [ ] **Drivetrain bring-up on the new harness** (`docs/SETUP.md` §6b):
-      `mb.bus()` and `mb.sweep()` first, then `MOTOR_INVERTED` for all
-      four wheels (all-`False` was verified on the old harness only),
-      `MAG_HEADING_SIGN`, hard-iron calibration, `MOTOR_MIN_DUTY`.
+      `mb.bus()`, `mb.sweep()` and `mb.sweep(duty=0.25)` first — every
+      wheel proportional at quarter duty, front right on GP19 especially —
+      then `MOTOR_INVERTED` for all four wheels (all-`False` was verified
+      on the old harness only), `MAG_HEADING_SIGN`, hard-iron calibration,
+      `MOTOR_MIN_DUTY`.
 - [ ] **Servo HAL.** Two kinds, and they should not share a class: the
       elevator's TK320MGs are continuous-rotation (take a *speed*), the
       arm's 9g is positional (takes an *angle*).
@@ -238,6 +245,11 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
 - [ ] Bulk caps (100-470uF + 0.1uF) at the LEFT/RIGHT drivers' VM pins.
 
 ### Hardware risks carried into Phase 3
+
+- [ ] **GP3 is damaged and the cause is unknown.** If another pin starts
+      behaving like it (a PWM channel that ignores duty), run the static
+      low/high test from `SETUP.md` §7 on it before anything else, and
+      consider whether the Pico itself should be replaced.
 
 - [ ] **BEC current headroom.** Much improved — the BEC now feeds the
       Pico, three mechanism motors and one 9g servo, not seven motors and

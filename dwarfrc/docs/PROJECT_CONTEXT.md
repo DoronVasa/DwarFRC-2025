@@ -45,7 +45,9 @@ shuffling closes it.
 
 Resolution: the **14 motor direction pins move to an MCP23017 I2C
 expander** (address 0x20, on the existing I2C bus, so it costs zero
-Pico pins). That brings native usage to **22 pins with 4 spare**.
+Pico pins). That brings native usage to **22 pins with 4 spare** — 3
+since 2026-10b, when GP3 turned out to be damaged and front-right PWM
+moved to GP19 (see "A damaged pin" below).
 
 Direction pins are the right thing to move: they are pure digital, they
 change rarely (only on a reversal), and I2C latency at 400kHz is tens of
@@ -120,18 +122,31 @@ Two consequences of how tight this is, both load-bearing:
   LEDs. Green and blue are independent channels and firmware writes them
   twice with the same value.
 
-Of the four spare pins, **none can carry an independent PWM**: GP11 and
-GP27 sit on the 50 Hz servo slice, and GP20/GP21 share compare registers
-with drivetrain motors. They are digital-or-ADC only. If a future
-mechanism needs real PWM, the expander or a PCA9685 is the answer, not a
-spare pin.
+Of the three spare pins, **none can carry an independent PWM**: GP11 and
+GP27 sit on the 50 Hz servo slice, and GP21 shares a compare register
+with back-right. They are digital-or-ADC only. If a future mechanism
+needs real PWM, the expander or a PCA9685 is the answer, not a spare pin.
+
+### A damaged pin: GP3
+
+**GP3 on this Pico drives high but cannot drive low** (found 2026-10b):
+told to output low it sits near 2.5V, so as a PWM output it reads as
+"always on" to the TB6612 whatever the duty. It is unconnected, listed in
+`constants.DAMAGED_GPIO`, and the boot guard refuses any use of it.
+
+Front-right PWM moved to **GP19 (pin 25)**, which is the *same slice and
+channel* as GP3 (1B) — the one move that changes nothing else in the PWM
+plan. That displaced the elevator encoder's B input, a plain digital
+input, to the former spare **GP20 (pin 26)**. Never configure GP3 as PWM:
+it would share 1B's compare register with front right. Diagnosis and
+lessons are in `ARCHITECTURE.md` §16.
 
 ### MAG3110 interrupt pin — not wired, deliberately
 
 Asked and answered: **skip it.** The firmware polls at 20ms and the
 sensor outputs at 80Hz, so a sample is always fresh and DRDY would only
 tell us something we already know. It would buy nothing and cost a pin.
-(There are 4 spare pins, so it *could* be wired — but there is still no
+(There are 3 spare pins, so it *could* be wired — but there is still no
 reason to.)
 
 ### Power

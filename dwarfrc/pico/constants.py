@@ -61,7 +61,7 @@ LOG_MIN_LEVEL = "INFO"
 LOG_TO_CONSOLE = True            # also print() over USB serial
 
 # ===========================================================================
-# PIN MAP - rev 2026-10, AS BUILT. Transcribed from docs/hardware/pinout.csv,
+# PIN MAP - rev 2026-10b, AS BUILT. Transcribed from docs/hardware/pinout.csv,
 # which stays the source of truth: if a wire moves, the CSV changes first and
 # this block follows it, never the other way round. Comments give the
 # PHYSICAL header pin, because a wire on a GND pin is what ARCHITECTURE.md
@@ -87,7 +87,8 @@ MCP23017_RETRY_MS = 500
 
 # --------------------------------------------------------------- sensors
 ELEVATOR_ENCODER_A = 18          # physical pin 24. Mouse-wheel quadrature,
-ELEVATOR_ENCODER_B = 19          # physical pin 25. internal pullups; COMMON->GND
+ELEVATOR_ENCODER_B = 20          # physical pin 26. internal pullups; COMMON->GND
+                                 # (was GP19 until 2026-10b - see RIGHT_DRIVER)
 CORAL_LDR_ADC_PIN = 26           # physical pin 31, ADC0. Blocked = coral present
 
 # Battery sensing: no divider is wired to an ADC pin in the current
@@ -127,7 +128,9 @@ LEFT_DRIVER = {                  # VM on 2S
 
 RIGHT_DRIVER = {                 # VM on 2S
     "name": "right",
-    "pwm_a": 3,                  # physical pin 5  - front right
+    "pwm_a": 19,                 # physical pin 25 - front right. NOT GP3:
+                                 # damaged, see DAMAGED_GPIO. Same slice
+                                 # and channel (1B), so nothing else moved.
     "ain1": "GPA4",
     "ain2": "GPA5",
     "pwm_b": 5,                  # physical pin 7  - back right
@@ -306,12 +309,19 @@ RGB1_BLUE_FREQ_HZ = PWM_FREQ_HZ
 RSL_PIN = 22                     # physical pin 29. Plain digital - NEVER PWM it:
 RSL_ACTIVE_LOW = False           # slice 3A would output the intake's duty.
 
-# Unclaimed, for reference only: GP11, GP20, GP21, GP27. None of them can
-# carry an independent PWM (see PROJECT_CONTEXT "PWM slice allocation").
+# Unclaimed, for reference only: GP11, GP21, GP27. None of them can carry
+# an independent PWM (see PROJECT_CONTEXT "PWM slice allocation").
 
 # --------------------------------------------------------------- helpers
 # GPIOs the Pico 2 W's CYW43 radio owns. Never claimable from here.
 RADIO_GPIO = (23, 24, 25, 29)
+
+# GPIOs on THIS board that are physically broken. GP3 drives high but not
+# low (found 2026-10b, ARCHITECTURE.md section 16): as a PWM output it
+# averages ~2.5V whatever the duty, and the TB6612 reads that as "always
+# on". It is unconnected and check_pin_claims() refuses any use of it.
+# A replacement Pico would make this empty again.
+DAMAGED_GPIO = (3,)
 
 # Compare registers shared on purpose. Any other pair of PWM outputs on
 # the same slice AND channel is a bug: their duties are locked together.
@@ -413,13 +423,17 @@ def direction_bits():
 
 def check_pin_claims():
     """Return warnings for a pin map that cannot be what is wired: a GPIO
-    or expander bit claimed twice, or a GPIO the radio owns."""
+    or expander bit claimed twice, a GPIO the radio owns, or one listed
+    as damaged."""
     problems = []
     seen = {}
     for label, gpio in pin_claims():
         if gpio in RADIO_GPIO or not 0 <= gpio <= 29:
             problems.append("%s claims GP%d, which is not a usable GPIO on "
                             "a Pico 2 W" % (label, gpio))
+        if gpio in DAMAGED_GPIO:
+            problems.append("%s claims GP%d, which is damaged on this board "
+                            "(see DAMAGED_GPIO)" % (label, gpio))
         if gpio in seen:
             problems.append("GP%d claimed by both %s and %s"
                             % (gpio, seen[gpio], label))

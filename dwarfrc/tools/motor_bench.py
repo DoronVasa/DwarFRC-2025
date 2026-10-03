@@ -15,6 +15,7 @@ Copy to the Pico alongside the firmware and drive it from the REPL:
     >>> mb.levels('back_right')   # step the IN pins, PWM off - probe voltages
     >>> mb.spin('back_right')     # drive both directions at full duty
     >>> mb.sweep()                # every drivetrain motor, both directions
+    >>> mb.sweep(duty=0.25)       # again at quarter speed - must be SLOWER
 
 A channel is named either by its motor ('back_right') or as
 'driver.channel' ('mech.a' = intake, 'mech.b' = straightinator,
@@ -349,7 +350,8 @@ def spin(name, duty=1.0, dwell=2.0, pause=1.0):
 
 def sweep(duty=1.0, dwell=2.0):
     """Every drivetrain motor, both directions, one at a time. Watch each
-    wheel."""
+    wheel. Run it at a partial duty too: at 1.0 a PWM line stuck high is
+    indistinguishable from a working one (ARCHITECTURE.md section 16)."""
     for name in ("front_left", "front_right", "back_left", "back_right"):
         spin(name, duty=duty, dwell=dwell)
         time.sleep(1.0)

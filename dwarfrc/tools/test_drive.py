@@ -231,9 +231,9 @@ check("...and short-braked: all eight drivetrain IN bits latched high",
       bus.olat() & 0xFF == 0xFF and bus.olat() >> 8 == 0)
 WIRING = {"front_left":  {"pwm":"GP2", "in1":"MCP GPA0", "in2":"MCP GPA1"},
           "back_left":   {"pwm":"GP4", "in1":"MCP GPA2", "in2":"MCP GPA3"},
-          "front_right": {"pwm":"GP3", "in1":"MCP GPA4", "in2":"MCP GPA5"},
+          "front_right": {"pwm":"GP19","in1":"MCP GPA4", "in2":"MCP GPA5"},
           "back_right":  {"pwm":"GP5", "in1":"MCP GPA6", "in2":"MCP GPA7"}}
-check("motors land on the rev 2026-10 pins (pinout.csv)",
+check("motors land on the rev 2026-10b pins (pinout.csv)",
       all(built[w].wiring == WIRING[w] for w in WIRING))
 built["back_right"].set(1.0)
 check("back_right forward drives GPA6 high, GPA7 low",

@@ -47,7 +47,7 @@ added an intake, straightinator, elevator, roller gripper arm, two status
 RGB LEDs and an RSL.
 
 **The firmware is partway caught up.** `constants.py` now holds the
-rev 2026-10 pin map (checked against `pinout.csv` by the host tests), and
+rev 2026-10b pin map (checked against `pinout.csv` by the host tests), and
 the drivetrain's direction pins run through the MCP23017 — so the
 drivetrain is ready for bring-up on the new harness (`docs/SETUP.md` §6b),
 which has not been done yet. Servos, mechanisms, LEDs and the INA226 have
@@ -58,8 +58,11 @@ Five things a new agent should not re-derive:
 
 - The component list needs 36 GPIO and the Pico 2 W has 26. The 14 motor
   direction pins therefore live on an **MCP23017 I2C expander**, leaving
-  22 native pins used and 4 spare — none of which can carry an independent
-  PWM. See `PROJECT_CONTEXT.md` § "The GPIO budget problem".
+  22 native pins used and 3 spare — none of which can carry an independent
+  PWM. See `PROJECT_CONTEXT.md` § "The GPIO budget problem". **GP3 on this
+  Pico is damaged** (drives high, cannot drive low) and is unconnected;
+  `constants.DAMAGED_GPIO` keeps anything from claiming it.
+  `ARCHITECTURE.md` §16.
 - **No stop path may depend on the I2C bus.** A TB6612 channel with PWM
   at 0 cannot drive, and PWM is on native Pico pins, so `Motor.stop()`,
   DISABLED and the link watchdog all work with the expander dead.

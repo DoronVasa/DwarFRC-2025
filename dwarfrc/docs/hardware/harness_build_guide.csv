@@ -1,6 +1,8 @@
 signal,physical_pin,gpio,type,pwm_slice,notes
 # ============================================================================
-# DwarFRC harness build guide - rev 2026-10. AS BUILT: soldering is COMPLETE.
+# DwarFRC harness build guide - rev 2026-10b. AS BUILT: soldering is COMPLETE.
+# 2026-10b: Front Right PWM moved GP3 -> GP19 (pin 5 -> 25), Elevator Encoder B
+# GP19 -> GP20 (pin 25 -> 26). GP3 is damaged - see the DAMAGED row below.
 # This is the full reference - resistor values, power rails, chip support pins,
 # solder order, and the reasoning behind each choice. For a bare "what connects
 # to what" table, read pinout.csv instead; it is the quick source of truth for
@@ -30,7 +32,7 @@ I2C0 SCL,2,GP1,i2c,,"Same bus, same story. Route this pair AWAY from motor leads
 ,,,,,
 # ---- Drivetrain PWM (20 kHz) - LEFT/RIGHT TB6612 VM is on 2S, see POWER ----
 Front Left PWM,4,GP2,pwm,1A,"LEFT TB6612 - PWMA"
-Front Right PWM,5,GP3,pwm,1B,"RIGHT TB6612 - PWMA"
+Front Right PWM,25,GP19,pwm,1B,"RIGHT TB6612 - PWMA. MOVED from pin 5 (GP3) in 2026-10b: GP3's output is damaged. GP19 is the same slice AND channel (1B), so the PWM plan is unchanged."
 Back Left PWM,6,GP4,pwm,2A,"LEFT TB6612 - PWMB"
 Back Right PWM,7,GP5,pwm,2B,"RIGHT TB6612 - PWMB"
 ,,,,,
@@ -80,7 +82,7 @@ RSL,29,GP22,digital,,"Robot Safety Light. MOVED from pin 22 - LED 2 needed that 
 ,,,,,
 # ---- Sensors --------------------------------------------------------------
 Elevator Encoder A,24,GP18,digital,,"Mouse scroll wheel quadrature. Internal pullup on. Shares slice 1A with GP2 - harmless, it is a digital input."
-Elevator Encoder B,25,GP19,digital,,"Quadrature - B leading or lagging A gives direction. Shares slice 1B with GP3 - harmless."
+Elevator Encoder B,26,GP20,digital,,"Quadrature - B leading or lagging A gives direction. MOVED from pin 25 (GP19) in 2026-10b to free it for Front Right PWM. Shares slice 2A with GP4 - harmless, it is a digital input."
 Elevator Encoder COMMON,,GND,digital,,"THE THIRD ENCODER PIN. Mouse wheel encoders are 3-pin: A and B outside, COMMON in the middle -> a Pico GND pin. Miss this and both channels float."
 Coral Cradle Photoresistor,31,GP26,adc,,"ADC0. LDR to 3V3, 10k to GND, junction here. Coral blocks light -> reading drops. NO filter cap fitted - see the LDR note below. Shares slice 5A with GP10 - harmless, it is an ADC input."
 # *** LDR: NO 100nF FILTER CAP WAS FITTED (deliberate, 2026-10). ***
@@ -98,11 +100,11 @@ Coral Cradle Photoresistor,31,GP26,adc,,"ADC0. LDR to 3V3, 10k to GND, junction 
 # blocked readings come out bunched at one end of the range, swap it for
 # sqrt(R_blocked x R_clear) measured with a meter - likely 47k-100k.
 ,,,,,
-# ---- Spare - 4 left, and NONE of them can carry an independent PWM ---------
+# ---- Spare - 3 left, and NONE of them can carry an independent PWM ---------
 SPARE,15,GP11,,5B,"Digital only. Slice 5 is locked to 50Hz by the arm servo - an LED here would flicker."
-SPARE,26,GP20,,2A,"Digital only. Slice 2A compare register belongs to Back Left PWM."
 SPARE,27,GP21,,2B,"Digital only. Slice 2B compare register belongs to Back Right PWM."
 SPARE,32,GP27,adc,5B,"ADC1 - the last free analog input. Digital or ADC only; slice 5 is 50Hz."
+DAMAGED,5,GP3,,1B,"DO NOT USE. Leave unconnected. Its output drives high but cannot drive low (pulls only to ~2.5V), found 2026-10b - see ARCHITECTURE.md S16. Never configure it as PWM either: it shares slice 1B's compare register with Front Right PWM on GP19."
 ,,,,,
 # ============================================================================
 # MCP23017 I2C GPIO EXPANDER - all 14 motor DIRECTION pins live here.
@@ -247,7 +249,8 @@ INA226 A0 A1,,,i2c-sensor,,"Both to GND -> address 0x40"
 #
 # --- RIGHT TB6612 --- (front right + back right)  VM -> 2S + bulk cap
 #   VCC -> 36 (3V3)    STBY -> 36 (3V3)    GND -> GND
-#   PWMA -> pin 5  (GP3)   AIN1 -> MCP GPA4   AIN2 -> MCP GPA5   AO1/AO2 -> front right motor
+#   PWMA -> pin 25 (GP19)  AIN1 -> MCP GPA4   AIN2 -> MCP GPA5   AO1/AO2 -> front right motor
+#           (NOT pin 5 / GP3 - that pin is damaged, see the DAMAGED row)
 #   PWMB -> pin 7  (GP5)   BIN1 -> MCP GPA6   BIN2 -> MCP GPA7   BO1/BO2 -> back right motor
 #
 # --- MECH TB6612 --- (intake + straightinator)    VM -> 5V BEC

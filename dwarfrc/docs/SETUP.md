@@ -294,10 +294,14 @@ import motor_bench as mb
 mb.bus()      # MAG3110, MCP23017 and INA226 must all say "ok"
 mb.pins()     # each wheel's PWM pin and its two expander bits
 mb.sweep()    # each wheel in turn, forward then reverse, full duty
+mb.sweep(duty=0.25)   # the same at quarter speed
 ```
 
 `sweep()` names each motor before driving it. Every wheel must turn both
-ways, and the wheel that moves must be the one named. A wheel that turns
+ways, and the wheel that moves must be the one named. **At `duty=0.25`
+every wheel must turn visibly slower** — a full-duty sweep cannot tell a
+working PWM line from one that is stuck high, which is exactly how the
+GP3 fault (`ARCHITECTURE.md` §16) got past the first sweep. A wheel that turns
 one way only is §7b; the wrong wheel moving is a lead or channel swap —
 check it against `pinout.csv` before touching `constants.MOTORS`.
 
@@ -414,6 +418,16 @@ at the expander's VDD, GND or RESET (RESET must be tied to 3V3); all three
 devices missing points at SDA/SCL or a bus held low. The firmware retries
 every 500ms on its own and logs `MCP23017 answering again` when it
 recovers.
+
+**One motor goes to full speed at any non-zero command; the others are
+proportional.** Its PWM line reads as always high, so only the direction
+pins control it. Confirm with `mb.spin('<motor>', duty=0.25)`; it will
+still run flat out. Then, in the Shell, drive that motor's PWM pin
+statically and measure it with a meter: `Pin(n, Pin.OUT, value=0)` must
+read ~0V and `value=1` ~3.3V. A low that sits well above 0V means the
+Pico pin itself cannot drive low — this is what happened to GP3
+(`ARCHITECTURE.md` §16). Don't diagnose this with an input readback: on
+the RP2350 a floating input can read `1` on its own.
 
 **One motor only turns one way, and reads 0V in the other direction.**
 0V across the motor is a *state*, not an absence of one: a TB6612 reads
