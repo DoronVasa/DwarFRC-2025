@@ -17,9 +17,9 @@ onward, and note that **Thonny's Stop button does not stop a motor** — see
 
 The harness is built to `docs/hardware/pinout.csv` rev 2026-10 and every
 PWM pin was verified on a distinct slice before soldering, so the boot log
-should be free of PWM warnings. If one appears, `constants.py` and the
-physical wiring have diverged — and right now they *have*, deliberately:
-the firmware still holds the pre-rewire pins until Phase 3 lands.
+should be free of pin and PWM warnings. `constants.py` holds the same
+map, and `tools/test_logic.py` fails if the two ever disagree — so a
+warning at boot means someone edited one without the other.
 
 ### Rail check — meter in hand, before the first power-on
 
@@ -178,7 +178,7 @@ comms/          protocol.py  link.py  watchdog.py
 command_based/  command.py  subsystem.py  scheduler.py
 subsystems/     drivetrain.py
 commands/       drive_command.py
-hal/            motor.py  tb6612.py  mag3110.py
+hal/            motor.py  tb6612.py  mag3110.py  mcp23017.py  output_bit.py
 ```
 
 Check it by eye in the Pico pane — and make sure **`secrets.py` is there**,
@@ -257,12 +257,12 @@ exercises one layer.
 |---|---|---|
 | 1 | Launch `app.py` with the Pico powered | Discovery shows a green "beacon Nms ago"; Pico address populates |
 | 2 | Watch the Connection panel | Telemetry "receiving"; last packet under ~150ms |
-| 3 | Watch the Log panel | Pico's boot lines appear, including the PWM WARN |
+| 3 | Watch the Log panel | Pico's boot lines appear, including `MCP23017 online at 0x20` and `MAG3110 online`. No WARN about pins or PWM slices |
 | 4 | Watch the State grid | `enabled` FALSE, `failsafe` FALSE, `link_ok` TRUE, `loop_hz` ≈ 50 |
-| 5 | Check the plots | Loop rate scrolls steadily near 50Hz. Battery and heading are empty — no hardware yet, this is correct |
+| 5 | Check the plots | Loop rate scrolls steadily near 50Hz. Battery is empty — the INA226 has no code yet, this is correct |
 | 6 | Click DISABLED to enable | Button turns green; `enabled` goes TRUE in telemetry within ~100ms |
-| 7 | Move the left stick | `drive` values in the State grid track the stick. `outputs` stays all-zero — no motors exist |
-| 8 | Press ✕ | `actions_held` shows `demo_action`; `actions_unbound` counts it, since the Pico deliberately binds nothing yet |
+| 7 | Move the left stick — **robot on blocks** | `drive` values in the State grid track the stick, `wheel_duty` follows, the wheels turn. `mcp_ok` stays TRUE |
+| 8 | Press **Triangle** | Log shows `drive frame -> robot-oriented`; press again to switch back |
 | 9 | Press **Space** | Instantly DISABLED; `drive` snaps to zero |
 | 10 | Enable, then unplug the controller | Auto-DISABLES, reason shown under the button |
 | 11 | Enable, then power-cycle the Pico | PC auto-DISABLES on link loss, then rediscovers and reconnects on its own. Robot comes back DISABLED |
@@ -278,6 +278,28 @@ chance to say anything.
 
 Do this once, in order, with the robot **on blocks**. Each step sets a
 constant that the next step depends on.
+
+**Redo all of it on the rev 2026-10 harness** — results from the old
+wiring do not carry over. Every IN pin now goes through the MCP23017 and
+the drivers were re-landed, so `MOTOR_INVERTED` is unverified again, and
+the drivetrain moved to 2S, so `MOTOR_MIN_DUTY` must be re-measured.
+
+### 0. Before the firmware drives anything
+
+Upload `tools/motor_bench.py` (§7b) and, in the Shell, before `main.py`
+has run (or after Ctrl-C):
+
+```python
+import motor_bench as mb
+mb.bus()      # MAG3110, MCP23017 and INA226 must all say "ok"
+mb.pins()     # each wheel's PWM pin and its two expander bits
+mb.sweep()    # each wheel in turn, forward then reverse, full duty
+```
+
+`sweep()` names each motor before driving it. Every wheel must turn both
+ways, and the wheel that moves must be the one named. A wheel that turns
+one way only is §7b; the wrong wheel moving is a lead or channel swap —
+check it against `pinout.csv` before touching `constants.MOTORS`.
 
 ### 1. Wheel direction and assignment
 
@@ -384,14 +406,24 @@ right. If the Connection panel shows backend `pygame-joystick` instead of
 `fallback_axis_map` / `fallback_button_map` in `pc/input/bindings.json`
 and press **Ctrl+R** in the app to reload without restarting.
 
+**`mcp_ok` FALSE, or the log says `MCP23017 lost` — and nothing drives.**
+The direction expander is not answering, so every motor refuses to drive
+(by design: with its direction unknown, duty could drive a wheel
+backwards). From the Shell, `mb.bus()` (§7b): a missing 0x20 alone points
+at the expander's VDD, GND or RESET (RESET must be tied to 3V3); all three
+devices missing points at SDA/SCL or a bus held low. The firmware retries
+every 500ms on its own and logs `MCP23017 answering again` when it
+recovers.
+
 **One motor only turns one way, and reads 0V in the other direction.**
 0V across the motor is a *state*, not an absence of one: a TB6612 reads
 0V when both IN pins are high (short brake) or both are low (coast). So
 one IN pin is stuck. **Check what that wire is physically landed on
-first** — physical pins 3, 8, 13, 18, 23, 28, 33 and 38 are GND, and an
-IN wire on any of them is tied low forever. That is exactly this bug, and
-it cost two needlessly replaced TB6612s. Then use `tools/motor_bench.py`
-— see §7b.
+first.** IN wires now run from the MCP23017 to the TB6612, so check both
+ends against the expander table in `pinout.csv`. On the old harness an IN
+wire sat on Pico physical pin 3, which is GND (as are 8, 13, 18, 23, 28,
+33 and 38), and that cost two needlessly replaced TB6612s. Then use
+`tools/motor_bench.py` — see §7b.
 
 **Robot curves instead of driving straight.**
 With four matched 500 RPM motors every wheel duty should be equal for a
@@ -435,8 +467,10 @@ this error.
 
 ## 7b. A motor that only turns one way
 
-The decisive question is whether the Pico is driving both IN pins, so
-work outward from the pin and stop as soon as a step fails.
+The decisive question is whether both IN pins actually toggle, so work
+outward from the source and stop as soon as a step fails. Since rev
+2026-10 the IN pins come from the MCP23017, not the Pico; PWM is still a
+Pico pin.
 
 `tools/motor_bench.py` drives one channel directly — no scheduler, no
 watchdog, no inversion, no speed matching:
@@ -446,6 +480,7 @@ Upload `tools/motor_bench.py` to the board in Thonny (right-click →
 
 ```python
 import motor_bench as mb
+mb.bus()                      # the expander (0x20) must answer first
 mb.pins()                     # confirm the pin map matches the wiring
 mb.levels('back_right')       # steps IN1/IN2, PWM off, 6s per state
 mb.spin('back_right')         # full duty both directions
@@ -454,24 +489,25 @@ mb.spin('back_right')         # full duty both directions
 `mb.spin()` turns a wheel. Robot on blocks, and remember Ctrl-C stops the
 *script*, not the PWM — pull power if it misbehaves.
 
-### Step 1 — does the Pico toggle both IN pins?
+### Step 1 — does the expander toggle both IN pins?
 
-Run `mb.levels(...)` and probe the two header pins against GND. For
-`back_right` those are **pin 6 (GP4 = IN1)** and **pin 5 (GP3 = IN2)**.
-Across the four states each pin must read 3.3V twice and 0V twice.
+Run `mb.levels(...)` and probe the expander's two output pins against
+GND. For `back_right` those are **MCP GPA6 (IN1)** and **MCP GPA7
+(IN2)** — `mb.pins()` lists every channel's. Across the four states each
+pin must read 3.3V twice and 0V twice.
 
 - **A pin reads 3.3V in every state** → that is the fault. A stuck-high
   IN pin gives exactly your symptom: the direction that wants it low
   becomes IN1=H + IN2=H, which is a short brake, which is 0V across the
   motor. Look for a solder bridge to 3V3 near that pin.
-- **Both toggle correctly** → the Pico and the firmware are fine.
+- **Both toggle correctly** → the expander and the firmware are fine.
   Continue to step 2.
 
 ### Step 2 — does the toggle reach the driver?
 
 Same test, but probe the TB6612's own **IN A1 / IN A2 pads** instead of
-the header. If the header toggles and the pad does not, the fault is in
-between.
+the expander pins. If the expander pin toggles and the pad does not, the
+fault is in between.
 
 Worth knowing: **a continuity test cannot find this.** Continuity proves
 the wire connects the two points; it says nothing about whether that node
@@ -495,7 +531,7 @@ other channel on the same driver:
   **Do not replace the chip yet.** In the one real occurrence of this,
   the chip was fine twice over and the actual fault was an IN wire landed
   on physical pin 3, which is a GND pin. Before desoldering anything:
-  recount the physical pin each IN wire lands on against
+  check both ends of each IN wire (expander pin and TB6612 pad) against
   `docs/hardware/pinout.csv`, and with the board powered off measure the
   IN pad's resistance to both GND and 3V3. A few ohms to either is your
   answer. See `ARCHITECTURE.md` §13.
@@ -515,10 +551,10 @@ Two tests separate the causes, and neither needs a soldering iron:
 >>> mb.spin_nopwm('back_right')    # both directions, PWM peripheral never used
 ```
 
-`readback()` is the useful one for a stuck pin: `Pin.value()` on an
-output reads the *actual pad level*, so "commanded 0, reads 1" means
-something outside the Pico is holding the pin up — the one thing a
-continuity test cannot see.
+`readback()` is the useful one for a stuck pin: it reads the MCP23017's
+GPIO register, which reports the *actual pin level* rather than the
+latch, so "commanded 0, reads 1" means something outside the expander is
+holding the pin up — the one thing a continuity test cannot see.
 
 `spin_nopwm()` holds the PWM pin statically high instead of modulating
 it. The TB6612 does not care: a constant high is simply 100% duty. So it
@@ -527,14 +563,9 @@ never initialised. **If both directions work here repeatably but
 `spin()` fails on its second run, the fault is the PWM peripheral or its
 state, not the wiring and not the chip.**
 
-Note `constants.check_pwm_neighbours()`, which lists channels whose PWM
-pin shares a PWM slice with one of its own direction pins. `back_right`
-is the only channel where the PWM pin shares a slice with **IN1** — and
-IN1 stuck high is exactly what produces "drives one way, brakes the
-other". That should be harmless in theory, since function select is
-per-pin. If `spin_nopwm()` is clean and `spin()` is not, it is worth
-moving Right PWM A to **GP8** or **GP14** (both on slices no other motor
-pin touches) and re-testing.
+(An earlier version of this section suspected `back_right`'s PWM pin
+sharing a PWM slice with its own IN1. That can no longer happen — the IN
+pins are on the expander — and `check_pwm_neighbours()` is gone with it.)
 
 ### A quick software cross-check
 

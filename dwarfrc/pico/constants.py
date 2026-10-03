@@ -60,12 +60,35 @@ LOG_LEVELS = ("DEBUG", "INFO", "WARN", "ERROR")
 LOG_MIN_LEVEL = "INFO"
 LOG_TO_CONSOLE = True            # also print() over USB serial
 
-# --------------------------------------------------------------- i2c / sensors
-I2C0_SDA = 0
-I2C0_SCL = 1
+# ===========================================================================
+# PIN MAP - rev 2026-10, AS BUILT. Transcribed from docs/hardware/pinout.csv,
+# which stays the source of truth: if a wire moves, the CSV changes first and
+# this block follows it, never the other way round. Comments give the
+# PHYSICAL header pin, because a wire on a GND pin is what ARCHITECTURE.md
+# section 13 is about. check_pin_claims() and check_pwm_conflicts() below
+# guard the two rules a typo here would break.
+# ===========================================================================
+
+# --------------------------------------------------------------- i2c bus
+# One bus, three devices. Pullups are on the MAG and MCP breakouts already.
+I2C0_ID = 0
+I2C0_SDA = 0                     # physical pin 1
+I2C0_SCL = 1                     # physical pin 2
 I2C0_FREQ = 400000
-MAG3110_INT = 28
-MAG3110_ADDR = 0x0E
+MAG3110_ADDR = 0x0E              # magnetometer. INT pin deliberately not wired
+MCP23017_ADDR = 0x20             # GPIO expander: all 14 motor direction pins
+INA226_ADDR = 0x40               # elevator servo current + pack voltage
+
+# If the expander stops answering, motors refuse to drive (their direction
+# is unknown) and the driver retries no more often than this, so a dead or
+# stuck bus costs one I2C timeout per retry window rather than one per
+# direction write per tick.
+MCP23017_RETRY_MS = 500
+
+# --------------------------------------------------------------- sensors
+ELEVATOR_ENCODER_A = 18          # physical pin 24. Mouse-wheel quadrature,
+ELEVATOR_ENCODER_B = 19          # physical pin 25. internal pullups; COMMON->GND
+CORAL_LDR_ADC_PIN = 26           # physical pin 31, ADC0. Blocked = coral present
 
 # Battery sensing: no divider is wired to an ADC pin in the current
 # hardware. VSYS/3 on Pico 2 W is behind GP29, which is shared with the
@@ -76,55 +99,68 @@ MAG3110_ADDR = 0x0E
 BATTERY_ADC_PIN = None
 BATTERY_DIVIDER_RATIO = 3.0
 
-# ---------------------------------------------------------------------------
-# *** STALE: EVERY PIN NUMBER BELOW IS THE OLD (PRE-REWIRE) HARNESS. ***
-# docs/hardware/pinout.csv rev 2026-10 is the source of truth and the robot
-# IS ALREADY SOLDERED TO IT. Nothing here has been updated to match yet:
-#   - all seven motor PWM pins moved
-#   - the 14 direction pins are no longer Pico pins at all; they live on an
-#     MCP23017 at 0x20, so RIGHT_DRIVER/LEFT_DRIVER's ain1/ain2/bin1/bin2
-#     stop being GPIO numbers and become expander bits
-#   - two more TB6612s (mechanism + gripper), three servos, TWO RGB LEDs
-#     (common anode, active low), the RSL (active high), an elevator encoder,
-#     a photoresistor and an INA226 do not appear here at all
-# Do not "fix" one pin in isolation: this block and the CSV must move
-# together, and TB6612Motor needs the direction-bit abstraction first.
-# See ROADMAP Phase 3 and ARCHITECTURE section 14.
-# ---------------------------------------------------------------------------
-
 # --------------------------------------------------------------- motors
 PWM_FREQ_HZ = 20000              # above audible; TB6612 tolerates up to 100kHz
 
-# TB6612FNG wiring, per the SUPERSEDED rev 2026-08 pinout (see header above).
-# STBY on both drivers is tied to VCC, so there is no software standby
-# control - Motor.stop() must drive the IN pins, never assert standby.
+# TB6612FNG wiring. Four drivers, all with STBY tied to VCC, so there is no
+# software standby - Motor.stop() zeroes PWM and sets the IN pins, it never
+# asserts standby.
 #
-# PWM slices after the GP2 -> GP5 rewire: GP5=2B, GP13=6B, GP18=1A,
-# GP26=5A. All four are on distinct slices; check_pwm_conflicts() is
-# clean and stays in place as a regression guard.
-RIGHT_DRIVER = {
-    "name": "right",
-    "pwm_a": 5,
-    "ain1": 4,
-    "ain2": 6,
-    "pwm_b": 13,
-    "bin1": 11,
-    "bin2": 12,
-}
-
-LEFT_DRIVER = {
+# PWM pins are Pico GPIO numbers (ints). Direction pins are NOT Pico pins:
+# they are MCP23017 bit names, "GPA0".."GPB7", spelled exactly as the CSV
+# spells them. hal.output_bit.make_output() turns either form into an
+# object with .value(), so a direction bit could move back to a native pin
+# by writing an int here and nothing else would change.
+#
+# The safety property that makes the expander acceptable: with PWM at 0 a
+# TB6612 channel cannot drive, whatever its IN pins hold. Every stop path
+# therefore works on native PWM pins alone and survives the I2C bus dying.
+LEFT_DRIVER = {                  # VM on 2S
     "name": "left",
-    "pwm_a": 18,
-    "ain1": 20,
-    "ain2": 19,
-    "pwm_b": 26,
-    "bin1": 21,
-    "bin2": 22,
+    "pwm_a": 2,                  # physical pin 4  - front left
+    "ain1": "GPA0",
+    "ain2": "GPA1",
+    "pwm_b": 4,                  # physical pin 6  - back left
+    "bin1": "GPA2",
+    "bin2": "GPA3",
 }
 
-DRIVERS = (RIGHT_DRIVER, LEFT_DRIVER)
+RIGHT_DRIVER = {                 # VM on 2S
+    "name": "right",
+    "pwm_a": 3,                  # physical pin 5  - front right
+    "ain1": "GPA4",
+    "ain2": "GPA5",
+    "pwm_b": 5,                  # physical pin 7  - back right
+    "bin1": "GPA6",
+    "bin2": "GPA7",
+}
+
+MECH_DRIVER = {                  # VM on the 5V BEC
+    "name": "mech",
+    "pwm_a": 6,                  # physical pin 9  - intake
+    "ain1": "GPB0",
+    "ain2": "GPB1",
+    "pwm_b": 7,                  # physical pin 10 - straightinator
+    "bin1": "GPB2",
+    "bin2": "GPB3",
+}
+
+GRIPPER_DRIVER = {               # VM on the 5V BEC. Channel B unused.
+    "name": "gripper",
+    "pwm_a": 8,                  # physical pin 11 - gripper roller
+    "ain1": "GPB4",
+    "ain2": "GPB5",
+    "pwm_b": None,
+    "bin1": None,
+    "bin2": None,
+}
+
+DRIVERS = (LEFT_DRIVER, RIGHT_DRIVER, MECH_DRIVER, GRIPPER_DRIVER)
 
 # Logical motor name -> (driver name, channel). Channel is "a" or "b".
+# Drivetrain only, for now: build_drive_motors() builds everything listed
+# here. The mechanism channels above get names when MOTORS is split into
+# drivetrain and mechanism groups (ROADMAP Phase 3).
 MOTORS = {
     "front_left": ("left", "a"),
     "back_left": ("left", "b"),
@@ -135,6 +171,9 @@ MOTORS = {
 # Per-motor inversion. On a mirrored drivebase one side is normally
 # inverted; which side depends on how the leads are landed, so these are
 # unverified until each wheel has been watched individually.
+# All-False was verified on the PREVIOUS harness. The rewire moved every
+# IN pin to the expander and re-landed the drivers, so treat these as
+# unverified again until SETUP.md 6b step 1 has been redone.
 # BRING-UP: see docs/SETUP.md "Drivetrain bring-up" for the one-wheel-at-
 # a-time procedure that sets these correctly.
 MOTOR_INVERTED = {
@@ -239,7 +278,46 @@ DRIVE_AXIS_LIMIT = 1.0
 DRIVE_MIN_OUTPUT = 0.0           # below this magnitude, output is zeroed
 
 
+# --------------------------------------------------------------- servos
+# 50 Hz, 1-2 ms pulses, 3.3V signal on all three. V+ differs per servo
+# (elevator on 2S through the INA226 shunt, arm on the BEC) - that is
+# wiring, not code. Slices 5 and 7 are therefore 50 Hz: nothing else may
+# PWM on them, which is why spares GP11 and GP27 are digital-only.
+SERVO_FREQ_HZ = 50
+ARM_SERVO_PIN = 10               # physical pin 14 - TowerPro 9g, takes an ANGLE
+ELEVATOR_SERVO_L_PIN = 14        # physical pin 19 - TK320MG, takes a SPEED
+ELEVATOR_SERVO_R_PIN = 15        # physical pin 20 - TK320MG, takes a SPEED
+
+# --------------------------------------------------------------- status lights
+# Both RGB LEDs are COMMON ANODE: a leg lights when its pin goes LOW, so
+# every duty is inverted and duty_u16(0) is FULL brightness. The RSL is a
+# discrete LED wired the other way round, active high. Whatever drives
+# these reads the polarity from here instead of hard-coding it.
+RGB_PWM_FREQ_HZ = 1000
+RGB_ACTIVE_LOW = True
+RGB1_PINS = {"r": 12, "g": 13, "b": 9}     # physical pins 16, 17, 12
+RGB2_PINS = {"r": 28, "g": 16, "b": 17}    # physical pins 34, 21, 22
+# LED 1's blue leg shares slice 4 with the gripper roller, whose 20 kHz
+# sets the slice frequency. Brightness follows duty, so this is invisible.
+RGB1_BLUE_FREQ_HZ = PWM_FREQ_HZ
+# The two red legs (GP12, GP28) are both slice 6 channel A: one compare
+# register, so they ALWAYS show the same duty. That is intended - see
+# PWM_SHARED_OK below. Green and blue must be written twice.
+RSL_PIN = 22                     # physical pin 29. Plain digital - NEVER PWM it:
+RSL_ACTIVE_LOW = False           # slice 3A would output the intake's duty.
+
+# Unclaimed, for reference only: GP11, GP20, GP21, GP27. None of them can
+# carry an independent PWM (see PROJECT_CONTEXT "PWM slice allocation").
+
 # --------------------------------------------------------------- helpers
+# GPIOs the Pico 2 W's CYW43 radio owns. Never claimable from here.
+RADIO_GPIO = (23, 24, 25, 29)
+
+# Compare registers shared on purpose. Any other pair of PWM outputs on
+# the same slice AND channel is a bug: their duties are locked together.
+PWM_SHARED_OK = (("rgb1.r", "rgb2.r"),)
+
+
 def pwm_slice(gpio):
     """Return (slice, channel) for a GPIO on RP2350A (Pico 2 / Pico 2 W).
 
@@ -250,49 +328,110 @@ def pwm_slice(gpio):
     return (gpio // 2) % 8, "AB"[gpio % 2]
 
 
-def check_pwm_conflicts():
-    """Return a list of human-readable PWM slice collision warnings."""
-    claimed = {}
-    conflicts = []
+def pwm_outputs():
+    """Every PWM output in the pin map, as [(label, gpio, freq_hz)]."""
+    outputs = []
     for drv in DRIVERS:
-        for key in ("pwm_a", "pwm_b"):
-            gpio = drv[key]
-            slot = pwm_slice(gpio)
-            label = "%s.%s (GP%d)" % (drv["name"], key, gpio)
-            if slot in claimed:
-                conflicts.append(
-                    "PWM slice %d%s claimed by both %s and %s - duty cycles "
-                    "are locked together" % (slot[0], slot[1], claimed[slot], label)
-                )
-            else:
-                claimed[slot] = label
+        for ch in ("a", "b"):
+            gpio = drv["pwm_%s" % ch]
+            if gpio is not None:
+                outputs.append(("%s.pwm_%s" % (drv["name"], ch), gpio,
+                                PWM_FREQ_HZ))
+    for label, gpio in (("arm_servo", ARM_SERVO_PIN),
+                        ("elevator_servo_l", ELEVATOR_SERVO_L_PIN),
+                        ("elevator_servo_r", ELEVATOR_SERVO_R_PIN)):
+        outputs.append((label, gpio, SERVO_FREQ_HZ))
+    for led, pins in (("rgb1", RGB1_PINS), ("rgb2", RGB2_PINS)):
+        for leg in ("r", "g", "b"):
+            freq = RGB_PWM_FREQ_HZ
+            if led == "rgb1" and leg == "b":
+                freq = RGB1_BLUE_FREQ_HZ
+            outputs.append(("%s.%s" % (led, leg), pins[leg], freq))
+    return outputs
+
+
+def check_pwm_conflicts():
+    """Return human-readable warnings for the two PWM slice rules.
+
+    1. Two outputs on the same slice AND channel share a compare register
+       and cannot hold different duties (unless listed in PWM_SHARED_OK).
+    2. Both channels of a slice share one frequency, so a 20 kHz motor
+       and a 50 Hz servo can never share a slice.
+    """
+    conflicts = []
+    by_slot = {}
+    by_slice = {}
+    for label, gpio, freq in pwm_outputs():
+        slot = pwm_slice(gpio)
+        tag = "%s (GP%d)" % (label, gpio)
+
+        first = by_slot.get(slot)
+        if first is None:
+            by_slot[slot] = (label, tag)
+        elif ((first[0], label) not in PWM_SHARED_OK
+              and (label, first[0]) not in PWM_SHARED_OK):
+            conflicts.append(
+                "PWM slice %d%s claimed by both %s and %s - duty cycles "
+                "are locked together" % (slot[0], slot[1], first[1], tag))
+
+        first = by_slice.get(slot[0])
+        if first is None:
+            by_slice[slot[0]] = (freq, tag)
+        elif first[0] != freq:
+            conflicts.append(
+                "PWM slice %d runs %s at %dHz and %s at %dHz - both channels "
+                "of a slice share one frequency" % (
+                    slot[0], first[1], first[0], tag, freq))
     return conflicts
 
 
-def check_pwm_neighbours():
-    """Report motor channels whose PWM pin shares a PWM *slice* with one of
-    its own direction pins.
+def pin_claims():
+    """Every native GPIO the pin map uses, as [(label, gpio)]."""
+    claims = [("i2c.sda", I2C0_SDA), ("i2c.scl", I2C0_SCL),
+              ("rsl", RSL_PIN),
+              ("elevator_encoder_a", ELEVATOR_ENCODER_A),
+              ("elevator_encoder_b", ELEVATOR_ENCODER_B),
+              ("coral_ldr", CORAL_LDR_ADC_PIN)]
+    claims.extend((label, gpio) for label, gpio, _ in pwm_outputs())
+    for label, spec in direction_bits():
+        if isinstance(spec, int):
+            claims.append((label, spec))
+    return claims
 
-    In theory this is harmless: a GPIO's function select is per-pin, so a
-    pin used as plain output is not affected by its slice neighbour being
-    used for PWM. In practice it puts two signals of the same channel on
-    one peripheral block, and it is the first thing worth ruling out if a
-    channel misbehaves in a way that follows the pin rather than the
-    hardware. Informational, not an error.
-    """
-    notes = []
-    drivers = dict((d["name"], d) for d in DRIVERS)
-    for motor, (driver_name, channel) in MOTORS.items():
-        drv = drivers[driver_name]
-        suffix = "a" if channel == "a" else "b"
-        pwm = drv["pwm_%s" % suffix]
-        for key in ("in1", "in2"):
-            other = drv["%s%s" % (suffix, key)]
-            if pwm_slice(pwm)[0] == pwm_slice(other)[0]:
-                notes.append(
-                    "%s: PWM GP%d (slice %d%s) shares a slice with %s GP%d "
-                    "(slice %d%s)" % (
-                        motor, pwm, pwm_slice(pwm)[0], pwm_slice(pwm)[1],
-                        key.upper(), other, pwm_slice(other)[0],
-                        pwm_slice(other)[1]))
-    return notes
+
+def direction_bits():
+    """Every TB6612 direction input in the pin map, as [(label, spec)].
+    A spec is a native GPIO (int) or an MCP23017 bit name ("GPA0")."""
+    bits = []
+    for drv in DRIVERS:
+        for key in ("ain1", "ain2", "bin1", "bin2"):
+            spec = drv[key]
+            if spec is not None:
+                bits.append(("%s.%s" % (drv["name"], key), spec))
+    return bits
+
+
+def check_pin_claims():
+    """Return warnings for a pin map that cannot be what is wired: a GPIO
+    or expander bit claimed twice, or a GPIO the radio owns."""
+    problems = []
+    seen = {}
+    for label, gpio in pin_claims():
+        if gpio in RADIO_GPIO or not 0 <= gpio <= 29:
+            problems.append("%s claims GP%d, which is not a usable GPIO on "
+                            "a Pico 2 W" % (label, gpio))
+        if gpio in seen:
+            problems.append("GP%d claimed by both %s and %s"
+                            % (gpio, seen[gpio], label))
+        else:
+            seen[gpio] = label
+    seen = {}
+    for label, spec in direction_bits():
+        if isinstance(spec, int):
+            continue
+        if spec in seen:
+            problems.append("expander %s claimed by both %s and %s"
+                            % (spec, seen[spec], label))
+        else:
+            seen[spec] = label
+    return problems

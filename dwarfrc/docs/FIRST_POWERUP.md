@@ -109,9 +109,9 @@ print(I2C(0, sda=Pin(0), scl=Pin(1), freq=400000).scan())
 
 ## Part 4 — battery on, wheels off the ground  ✅ *passed 2026-10*
 
-**Robot on blocks, wheels clear.** The firmware still matches the old
-harness (`constants.py` has not been updated yet), so expect wrong
-behaviour — that's software, not smoke.
+**Robot on blocks, wheels clear.** When this was run the firmware still
+matched the old harness (`constants.py` was updated afterwards, 2026-10),
+so wrong behaviour was expected — that's software, not smoke.
 
 - [x] **Battery on. Count to five.** Nothing hot, nothing smells, no
       LED blazing at full brightness, no clicking servo. If anything on
@@ -149,10 +149,12 @@ Worth reading before you start, so none of these spook you:
   sits at duty 0 = pin low = full brightness. Harmless.
 - **The RSL behaves backwards relative to the RGBs.** Also expected —
   the RSL is active high and the RGB legs are active low.
-- **Wheels spin the wrong way, or the wrong wheel responds.**
-  `constants.py` is still the old harness. Every motor pin moved and the
-  direction pins are on the expander now. Nothing is miswired; the
-  firmware just hasn't been told.
+- **Wheels spin the wrong way, or the wrong wheel responds.** If you are
+  running firmware from before 2026-10, `constants.py` is the old harness
+  and this is expected. With current firmware the pin map matches, but
+  `MOTOR_INVERTED` has not been re-verified on the new harness yet — a
+  wheel spinning backwards is a `SETUP.md` §6b step 1 job, not a wiring
+  fault.
 - **The coral reading jitters when motors run.** No filter cap was
   fitted. See the LDR note in `harness_build_guide.csv` — software
   median first, cap second.
@@ -175,10 +177,10 @@ Worth reading before you start, so none of these spook you:
 
 ## Then what
 
-`ROADMAP.md` Phase 3 is the software work, in dependency order: rebuild
-`constants.py` from `pinout.csv`, then the MCP23017 direction-bit
-abstraction, then everything else. `SETUP.md` §6b is the drivetrain
-bring-up once the firmware matches the harness.
+`ROADMAP.md` Phase 3 is the software work, in dependency order. Its first
+two items — `constants.py` from `pinout.csv`, and the MCP23017
+direction-bit abstraction — are done, so `SETUP.md` §6b, the drivetrain
+bring-up, is next on the robot.
 
 ---
 

@@ -1,7 +1,7 @@
 """Host-side test of the hardware-independent Pico logic + PC shaping."""
 import sys, os, types, json
 
-ROOT = "/mnt/user-data/outputs/dwarfrc"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "pico")); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # --- stub the MicroPython-only bits so CPython can import the modules ---
@@ -24,14 +24,102 @@ def check(label, cond):
     print(("  PASS  " if cond else "  FAIL  ") + label)
     if not cond: fails.append(label)
 
-print("\n== PWM conflict detection ==")
-conflicts = constants.check_pwm_conflicts()
-for c in conflicts: print("   ->", c)
-check("no PWM slice conflicts after the GP2->GP5 rewire", conflicts == [])
-check("all four PWM pins on distinct slice+channel",
-      len(set(constants.pwm_slice(g) for g in (5,13,18,26))) == 4)
-check("GP2/GP18 would still collide (guard is real, not vacuous)",
-      constants.pwm_slice(2) == constants.pwm_slice(18) == (1,'A'))
+print("\n== pin map vs docs/hardware/pinout.csv ==")
+# constants.py is transcribed by hand from the CSV. Read the CSV and
+# compare every entry, so the two cannot drift apart unnoticed.
+import csv
+csv_pins = {}
+with open(os.path.join(ROOT, "docs/hardware/pinout.csv")) as f:
+    for row in csv.reader(line for line in f if not line.startswith("#")):
+        if len(row) >= 3 and row[2]:
+            location = row[1] or row[0]          # "GP2", or "GPA0" for the expander
+            csv_pins[row[2]] = location
+def gp(n): return "GP%d" % n if isinstance(n, int) else n
+
+# driver.channel -> the name the CSV gives that channel
+CHANNEL_SIGNAL = {("left","a"):"Front Left", ("left","b"):"Back Left",
+                  ("right","a"):"Front Right", ("right","b"):"Back Right",
+                  ("mech","a"):"Intake", ("mech","b"):"Straightinator",
+                  ("gripper","a"):"Gripper Roller"}
+mismatch = []
+for drv in constants.DRIVERS:
+    for ch in ("a","b"):
+        if drv["pwm_"+ch] is None:
+            continue
+        sig = CHANNEL_SIGNAL[(drv["name"], ch)]
+        for key, csv_sig in (("pwm_"+ch, sig+" PWM"),
+                             (ch+"in1", "%s %sIN1" % (sig, ch.upper())),
+                             (ch+"in2", "%s %sIN2" % (sig, ch.upper()))):
+            if csv_pins.get(csv_sig) != gp(drv[key]):
+                mismatch.append("%s.%s=%s, CSV %s=%s" % (
+                    drv["name"], key, gp(drv[key]), csv_sig, csv_pins.get(csv_sig)))
+check("every motor channel (PWM + both IN bits) matches the CSV", mismatch == [])
+for m in mismatch: print("   ->", m)
+check("drivetrain MOTORS map each wheel to the channel the CSV names",
+      all(CHANNEL_SIGNAL[constants.MOTORS[w]] == w.replace("_"," ").title()
+          for w in constants.MOTORS))
+check("the unused gripper channel B is unwired in constants too",
+      csv_pins.get("Gripper Roller BIN1") is None
+      and constants.GRIPPER_DRIVER["pwm_b"] is None)
+
+OTHER = (("I2C0 SDA", constants.I2C0_SDA), ("I2C0 SCL", constants.I2C0_SCL),
+         ("Arm Angle Servo", constants.ARM_SERVO_PIN),
+         ("Elevator Servo L", constants.ELEVATOR_SERVO_L_PIN),
+         ("Elevator Servo R", constants.ELEVATOR_SERVO_R_PIN),
+         ("RGB1 Red", constants.RGB1_PINS["r"]), ("RGB1 Green", constants.RGB1_PINS["g"]),
+         ("RGB1 Blue", constants.RGB1_PINS["b"]), ("RGB2 Red", constants.RGB2_PINS["r"]),
+         ("RGB2 Green", constants.RGB2_PINS["g"]), ("RGB2 Blue", constants.RGB2_PINS["b"]),
+         ("RSL", constants.RSL_PIN),
+         ("Elevator Encoder A", constants.ELEVATOR_ENCODER_A),
+         ("Elevator Encoder B", constants.ELEVATOR_ENCODER_B),
+         ("Coral Cradle Photoresistor", constants.CORAL_LDR_ADC_PIN))
+bad = [(sig, gp(pin), csv_pins.get(sig)) for sig, pin in OTHER if csv_pins.get(sig) != gp(pin)]
+check("servos, LEDs, RSL, encoder, LDR and I2C match the CSV", bad == [])
+for m in bad: print("   ->", m)
+csv_gpio = set(v for k, v in csv_pins.items() if v.startswith("GP") and v[2:].isdigit()
+               and k != "SPARE")
+check("constants claim exactly the native pins the CSV uses (22)",
+      set(gp(g) for _, g in constants.pin_claims()) == csv_gpio and len(csv_gpio) == 22)
+addr = {}                                    # addresses live in their own table
+with open(os.path.join(ROOT, "docs/hardware/pinout.csv")) as f:
+    for row in csv.reader(line for line in f if not line.startswith("#")):
+        if len(row) >= 3 and row[2].startswith("0x"):
+            addr[row[0]] = int(row[2], 16)
+check("I2C addresses match the CSV (MAG 0x0E, MCP 0x20, INA 0x40)",
+      addr == {"MAG3110": constants.MAG3110_ADDR, "MCP23017": constants.MCP23017_ADDR,
+               "INA226": constants.INA226_ADDR})
+
+print("\n== pin map guards ==")
+pw = constants.check_pwm_conflicts()
+for c in pw: print("   ->", c)
+check("no PWM slice conflicts in the rev 2026-10 map", pw == [])
+pc_ = constants.check_pin_claims()
+for c in pc_: print("   ->", c)
+check("no GPIO or expander bit claimed twice", pc_ == [])
+check("the RGB red pair really does share a compare register (allowed, not missed)",
+      constants.pwm_slice(constants.RGB1_PINS["r"]) == constants.pwm_slice(constants.RGB2_PINS["r"]))
+
+def with_patch(obj, key, value, fn):
+    if isinstance(obj, dict):
+        old = obj[key]; obj[key] = value
+        try: return fn()
+        finally: obj[key] = old
+    old = getattr(obj, key); setattr(obj, key, value)
+    try: return fn()
+    finally: setattr(obj, key, old)
+r = with_patch(constants.LEFT_DRIVER, "pwm_a", 20, constants.check_pwm_conflicts)
+check("guard is real: two motors on one compare register (GP20 vs GP4, 2A) caught",
+      any("2A" in w and "locked" in w for w in r))
+r = with_patch(constants.RIGHT_DRIVER, "pwm_b", 11, constants.check_pwm_conflicts)
+check("guard is real: a 20kHz motor on the 50Hz servo slice caught",
+      any("frequency" in w for w in r))
+r = with_patch(constants.GRIPPER_DRIVER, "ain2", "GPA0", constants.check_pin_claims)
+check("guard is real: one expander bit on two motors caught",
+      any("GPA0" in w for w in r))
+r = with_patch(constants, "RSL_PIN", 25, constants.check_pin_claims)
+check("guard is real: a radio-owned GPIO caught", any("GP25" in w for w in r))
+r = with_patch(constants, "RSL_PIN", 2, constants.check_pin_claims)
+check("guard is real: a GPIO claimed twice caught", any("GP2 claimed" in w for w in r))
 
 print("\n== protocol validation ==")
 good = {"type":"control","seq":1,"enabled":True,

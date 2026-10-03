@@ -6,8 +6,8 @@ signal,physical_pin,gpio,type,pwm_slice,notes
 # to what" table, read pinout.csv instead; it is the quick source of truth for
 # pin numbers and the two files are kept in agreement.
 # Every physical pin and PWM slice below was checked against the Pico 2 W board
-# pinout and the RP2350A slice map before soldering. The firmware in pico/ has
-# NOT caught up yet - constants.py still holds the old harness.
+# pinout and the RP2350A slice map before soldering. pico/constants.py holds
+# this map as of 2026-10, and tools/test_logic.py checks it against pinout.csv.
 # physical_pin is the number ON THE BOARD, counting from the USB end:
 #   pin 1 is top-left with USB up. Odd pins down the left, even down the right.
 # ALWAYS wire by physical_pin AND verify GPIO. See the GND warning at the end.
@@ -109,8 +109,9 @@ SPARE,32,GP27,adc,5B,"ADC1 - the last free analog input. Digital or ADC only; sl
 # Address 0x20 (A0/A1/A2 to GND). RESET to 3V3. VDD to 3V3, NOT 5V.
 # Direction pins are pure digital and change rarely, so I2C latency is a
 # non-issue; speed control stays on the Pico's own PWM pins. Critically,
-# PWM=0 short-brakes a TB6612 channel regardless of its IN pins, so the
-# failsafe still works entirely on Pico-native pins even if I2C dies.
+# with PWM=0 a TB6612 channel cannot drive whatever its IN pins hold (short
+# brake, or coast if both are low), so the failsafe still works entirely on
+# Pico-native pins even if I2C dies.
 # ============================================================================
 MCP23017 GPA0,,,expander,,"Front Left  AIN1  (LEFT TB6612)"
 MCP23017 GPA1,,,expander,,"Front Left  AIN2"

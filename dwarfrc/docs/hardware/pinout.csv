@@ -4,8 +4,9 @@
 # behind any of it, read harness_build_guide.csv instead.
 # physical_pin counts from the USB end: pin 1 top-left with USB up, odd pins
 # down the left side, even down the right.
-# Treat THIS FILE as the source of truth for pin numbers. pico/constants.py is
-# being brought into line with it; where they disagree, this file is right.
+# Treat THIS FILE as the source of truth for pin numbers. pico/constants.py
+# follows it, and tools/test_logic.py fails if the two disagree; where they
+# do, this file is right.
 #
 # PICO SIDE
 physical_pin,gpio,signal,connects_to

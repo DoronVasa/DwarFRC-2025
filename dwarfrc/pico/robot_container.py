@@ -10,12 +10,16 @@ Hardware construction lives in setup(), not __init__, so nothing touches
 a pin until the boot sequence explicitly says so.
 """
 
+from machine import I2C, Pin
+
+import constants
 from commands.drive_command import (
     CalibrateHeadingCommand,
     DriveCommand,
     ResetFieldForwardCommand,
     ToggleFieldOrientedCommand,
 )
+from hal.mcp23017 import MCP23017
 from subsystems.drivetrain import Drivetrain
 
 HELD = "held"
@@ -28,6 +32,8 @@ class RobotContainer:
         self.scheduler = scheduler
         self.state = state
         self.telemetry = telemetry
+        self.i2c = None
+        self.expander = None
         self.drivetrain = None
         self._bindings = {}          # action -> (mode, command)
         self._held_active = {}       # action -> command currently running
@@ -36,8 +42,10 @@ class RobotContainer:
 
     # ------------------------------------------------------------ construction
     def setup(self):
-        """Build subsystems, register them, then bind actions."""
-        self.drivetrain = Drivetrain(self.telemetry)
+        """Build shared hardware, then subsystems, then bind actions."""
+        self.setup_shared_hardware()
+
+        self.drivetrain = Drivetrain(self.telemetry, self.i2c, self.expander)
         self.drivetrain.setup()
         self.scheduler.register_subsystem(self.drivetrain)
         self.scheduler.set_default_command(
@@ -47,6 +55,30 @@ class RobotContainer:
             self.telemetry.add_provider(self.drivetrain.telemetry)
 
         self.configure_bindings()
+
+    def setup_shared_hardware(self):
+        """The I2C bus and the direction expander serve every subsystem
+        (magnetometer, INA226, and the direction pins of all seven
+        motors), so they are built once, here, before any subsystem."""
+        self.i2c = I2C(constants.I2C0_ID,
+                       sda=Pin(constants.I2C0_SDA),
+                       scl=Pin(constants.I2C0_SCL),
+                       freq=constants.I2C0_FREQ)
+
+        self.expander = MCP23017(self.i2c)
+        if self.expander.init():
+            self._log("INFO", "MCP23017 online at 0x%02X - every direction "
+                              "pin latched low" % self.expander.address)
+        else:
+            self._log("ERROR", "MCP23017 init failed (%s) - motors will "
+                               "refuse to drive until it answers"
+                      % self.expander.error)
+        if self.telemetry:
+            self.telemetry.add_provider(self.expander.telemetry)
+
+    def _log(self, level, msg):
+        if self.telemetry:
+            self.telemetry.log(level, msg)
 
     def configure_bindings(self):
         """Bind logical actions to commands.

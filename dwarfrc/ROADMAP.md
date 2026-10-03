@@ -18,10 +18,12 @@ blocking any of the work below.
 
 Pico software is managed in **Thonny** (`docs/SETUP.md` §1).
 
-Everything remaining is software. The firmware in `pico/` still matches
-the OLD harness: `constants.py` holds the pre-rewire pin numbers, so even
-the drivetrain will not work correctly until Phase 3 lands. Phases 1-2
-are proven, but on a harness that no longer exists.
+Everything remaining is software. **The firmware now matches the
+harness for the drivetrain:** `constants.py` holds the rev 2026-10 pin map
+and the direction pins run through the MCP23017 (Phase 3, items 1-2,
+2026-10). Nothing has been driven on the new harness yet — the §6b
+bring-up below is the next thing to do on the robot. Everything else on
+the new harness (servos, mechanisms, LEDs, INA226) has pins but no code.
 
 ## Resolved before implementation
 
@@ -138,7 +140,7 @@ on magnitude instead of elapsed time, and the Qt always-on-top flag name.
 - [ ] Measure and set `MOTOR_MIN_DUTY` per motor.
 - [ ] Run the §6 smoke test against real hardware (still never done).
 
-## Phase 3 — catch the firmware up to the built robot (NEXT, not started)
+## Phase 3 — catch the firmware up to the built robot (IN PROGRESS)
 
 The hardware is done, so nothing here is blocked on anything physical.
 Do them in order; each depends on the one before.
@@ -146,25 +148,44 @@ Do them in order; each depends on the one before.
 - [x] **`docs/FIRST_POWERUP.md` — done, 2026-10.** Powered without
       incident and the I2C bus scans all three devices.
 
-- [ ] **Rebuild `constants.py` from `pinout.csv` (rev 2026-10).** Every
-      motor PWM pin moved; drivetrain PWM is now GP2/GP3/GP4/GP5. The file
-      carries a header saying plainly that its pin block is stale — delete
-      that header as part of this change, not before.
-- [ ] **MCP23017 driver + direction-bit abstraction.** All 14 motor
-      direction pins live on the expander. `TB6612Motor` builds
-      `Pin(in1)`/`Pin(in2)` directly today; it needs to take an
-      output-bit object so a bit can be native or expander-backed. The
-      PWM path is unchanged, and `stop()` stays native-only because
-      PWM=0 short-brakes regardless of the IN pins.
+- [x] **Rebuild `constants.py` from `pinout.csv` (rev 2026-10) — done.**
+      The whole map, not just the drivetrain: all four TB6612s (direction
+      pins as `"GPA0"`-style expander bit names), servos, both RGB LEDs
+      with their polarity, the RSL, encoder, LDR and I2C addresses. The
+      stale-header warning is gone, and so are `MAG3110_INT` (GP28 is an
+      LED now) and `check_pwm_neighbours()` (meaningless once direction
+      pins left the Pico). Two boot guards cover the map:
+      `check_pin_claims()` (no GPIO or expander bit claimed twice, no
+      radio pin) and `check_pwm_conflicts()`, extended to every PWM
+      output and to the shared-frequency rule. `tools/test_logic.py`
+      reads `pinout.csv` and fails if any entry disagrees.
+- [x] **MCP23017 driver + direction-bit abstraction — done.**
+      `hal/mcp23017.py` and `hal/output_bit.py`. `TB6612Motor` takes
+      output-bit objects for IN1/IN2, so a bit can be native or
+      expander-backed with no other change. PWM stays native and
+      `stop()` stays native-only: PWM=0 means the channel cannot drive,
+      whatever the IN pins hold. A failed direction write makes the motor
+      *refuse* to drive (the latch may hold the old direction), the
+      expander retries with a full re-init every `MCP23017_RETRY_MS`, and
+      the drivetrain logs the loss and recovery once each. Design in
+      `ARCHITECTURE.md` §15. `motor_bench.py` drives the IN pins through
+      the expander, gained `mb.bus()`, and reaches the mechanism channels
+      as `'mech.a'` etc.
+
+  The two items above are all the §6b drivetrain bring-up depends on, so
+  it can happen now, ahead of the servo work.
+
+- [ ] **Drivetrain bring-up on the new harness** (`docs/SETUP.md` §6b):
+      `mb.bus()` and `mb.sweep()` first, then `MOTOR_INVERTED` for all
+      four wheels (all-`False` was verified on the old harness only),
+      `MAG_HEADING_SIGN`, hard-iron calibration, `MOTOR_MIN_DUTY`.
 - [ ] **Servo HAL.** Two kinds, and they should not share a class: the
       elevator's TK320MGs are continuous-rotation (take a *speed*), the
       arm's 9g is positional (takes an *angle*).
 - [ ] **Split `constants.MOTORS`** into drivetrain and mechanism groups;
-      `build_drive_motors()` currently assumes it is drivetrain-only.
-- [ ] Redo `docs/SETUP.md` §6b bring-up for the new harness, then the
-      remaining unfinished items: `MOTOR_INVERTED` verification for all
-      four wheels, `MAG_HEADING_SIGN`, hard-iron calibration,
-      `MOTOR_MIN_DUTY`.
+      `build_drive_motors()` currently assumes it is drivetrain-only. The
+      mechanism drivers (`MECH_DRIVER`, `GRIPPER_DRIVER`) are already in
+      `constants.DRIVERS`; their channels just have no motor names yet.
 - [ ] **Subsystems**, roughly in order of usefulness: Intake,
       Straightinator, Coral Cradle (photoresistor → "coral present"),
       Elevator (encoder + INA226 current limits), Roller Gripper Arm.
@@ -180,6 +201,22 @@ Do them in order; each depends on the one before.
       Note the asymmetry with the RSL, which is active high.
 - [ ] **INA226** pack voltage into telemetry (replaces the never-wired
       battery divider; `BATTERY_ADC_PIN` can go).
+
+### Verified in host-side testing (Phase 3 so far)
+
+Both suites now run from any directory — they had a path to an old
+sandbox hardcoded, so neither ran from a fresh clone — and `test_drive.py`
+no longer carries the stale pin assertion that failed after the
+"Drivetrain Working!" constants change. New coverage: every pin in
+`constants.py` against `pinout.csv`; each pin guard shown to catch the
+mistake it exists for; the MCP23017 init order, bit numbering, port
+selection and write-on-change; motors driving through a fake expander;
+and the bus dying mid-drive — direction write refused, PWM held at 0,
+`stop()`/`stop_all()` unaffected, no bus traffic inside the retry window,
+re-init on recovery, one log line per edge, and a full
+`RobotContainer.setup()` booting with nothing on the bus. The two safety
+behaviours were mutation-tested: removing either makes the suite fail.
+All firmware also compiles under `mpy-cross` (MicroPython 1.29).
 
 ### Power rails for the rewire (decided 2026-09b)
 
@@ -256,12 +293,12 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
 
 ## Deliberately deferred / not detailed
 
-- Manipulator mechanisms (arm, elevator, etc.) — no hardware exists yet,
-  so no subsystem design beyond the generic base classes.
-- `bindings.json` action names — the file's *shape* is now fixed, but the
-  set of logical actions stays empty until real mechanisms exist. The
-  `demo_action` entry is a placeholder to prove the path end-to-end and
-  should be deleted once real actions land.
+- Manipulator subsystem *design* beyond what Phase 3 lists — the
+  hardware exists and is wired, but each subsystem is designed when its
+  turn comes, not ahead of it.
+- `bindings.json` action names for the mechanisms — the file's *shape* is
+  fixed and the drivetrain's three actions are bound; mechanism actions
+  are added with their subsystems.
 - Packed binary (`ustruct`) protocol — JSON is not close to being the
   bottleneck. Revisit only if profiling says otherwise.
 - Any autonomous logic — out of scope for this project, permanently.

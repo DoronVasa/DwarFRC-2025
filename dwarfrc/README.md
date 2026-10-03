@@ -44,17 +44,27 @@ software problem.**
 Phases 1-2 (driver station, UDP link, watchdog failsafe, field-oriented
 mecanum drivetrain) worked on the robot's *previous* harness. The rewire
 added an intake, straightinator, elevator, roller gripper arm, two status
-RGB LEDs and an RSL — and **the firmware in `pico/` has not caught up**.
-`constants.py` still holds the old pin numbers, so the drivetrain will
-not work correctly until Phase 3 lands. Phase 3 in `ROADMAP.md` is that
-work, in dependency order. Start there.
+RGB LEDs and an RSL.
 
-Four things a new agent should not re-derive:
+**The firmware is partway caught up.** `constants.py` now holds the
+rev 2026-10 pin map (checked against `pinout.csv` by the host tests), and
+the drivetrain's direction pins run through the MCP23017 — so the
+drivetrain is ready for bring-up on the new harness (`docs/SETUP.md` §6b),
+which has not been done yet. Servos, mechanisms, LEDs and the INA226 have
+pins in `constants.py` but no code. Phase 3 in `ROADMAP.md` lists the rest
+in dependency order. Start there.
+
+Five things a new agent should not re-derive:
 
 - The component list needs 36 GPIO and the Pico 2 W has 26. The 14 motor
   direction pins therefore live on an **MCP23017 I2C expander**, leaving
   22 native pins used and 4 spare — none of which can carry an independent
   PWM. See `PROJECT_CONTEXT.md` § "The GPIO budget problem".
+- **No stop path may depend on the I2C bus.** A TB6612 channel with PWM
+  at 0 cannot drive, and PWM is on native Pico pins, so `Motor.stop()`,
+  DISABLED and the link watchdog all work with the expander dead.
+  Conversely a motor whose direction write fails must *refuse* to drive —
+  the expander may still latch the old direction. `ARCHITECTURE.md` §15.
 - A motor that drove one way and read 0V the other cost a long debug and
   two needlessly replaced TB6612s. It was a wire on a **GND pin**. Read
   `ARCHITECTURE.md` §13 before debugging any motor channel.
@@ -98,8 +108,8 @@ inventing a new one.
   `pico/hal/`; `command_based/` holds the framework base classes only and
   should not accumulate robot-specific code.
 - Check `ROADMAP.md` before adding a mechanism. All the hardware now
-  exists, but the only mechanism with *code* is the drivetrain — and that
-  code is still written against the pre-rewire harness.
+  exists, but the only mechanism with *code* is the drivetrain. The other
+  mechanisms' pins are already in `constants.py`; their code is not.
 - **Don't "simplify" the speed-matching layer**, even though it is
   currently a no-op. All four corners are 500 RPM now, so every scale is
   1.0 — but the first drivetrain had 330 vs 120 RPM gearboxes and a
@@ -121,19 +131,22 @@ docs/
 ROADMAP.md                     # status + next tasks
 README.md                       # this file
 
+tools/                   # host tests (run anywhere) + motor_bench.py (on the Pico)
+
 pico/                    # MicroPython firmware
   main.py                # boot + 50Hz control loop + asyncio task wiring
   constants.py            # pins, ports, rates, timeouts — the only place for them
   clock.py                 # wrap-safe monotonic ms since boot
   control_state.py          # shared state object; the comms/mechanism seam
-  robot_container.py         # logical action -> command bindings (none yet)
+  robot_container.py         # builds the I2C bus + expander, subsystems, bindings
   telemetry.py                # telemetry snapshots + rate-limited logs
   secrets.example.py           # copy to secrets.py (gitignored)
   comms/                        # protocol.py, link.py, watchdog.py
   command_based/                 # framework only: command, subsystem, scheduler
   subsystems/                      # drivetrain.py
   commands/                         # drive_command.py
-  hal/                               # motor.py (ABC), tb6612.py, mag3110.py
+  hal/                               # motor.py (ABC), tb6612.py, mag3110.py,
+                                     # mcp23017.py (direction pins), output_bit.py
 
 pc/                      # PySide6 driver station
   app.py                 # always-on-top window, 50Hz control tick
@@ -149,7 +162,8 @@ pc/                      # PySide6 driver station
 | To change... | Edit |
 |---|---|
 | a pin, rate, or timeout | `pico/constants.py` — nowhere else |
-| what a pin is physically wired to | `docs/hardware/pinout.csv` (detail: `harness_build_guide.csv`) |
+| what a pin is physically wired to | `docs/hardware/pinout.csv` first (detail: `harness_build_guide.csv`), then `constants.py`, then run `tools/test_logic.py` — it fails if the two disagree |
+| a motor direction pin | `constants.*_DRIVER` — `"GPA0"`-style names are MCP23017 bits; an int would put it back on a Pico pin, no other change |
 | how to get code onto the Pico | Thonny — `docs/SETUP.md` §3 and §8 |
 | which button does what | `pc/input/bindings.json` — no firmware change |
 | stick feel (deadband, curve, scale) | `pc/input/bindings.json` |

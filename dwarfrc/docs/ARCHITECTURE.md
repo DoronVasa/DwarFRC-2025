@@ -2,8 +2,10 @@
 
 Status: **Phases 1-2 implemented and working, but on the robot's PREVIOUS
 harness. The rewire is finished (rev 2026-10, as built, and first power-up
-passed) and the firmware in `pico/` has not caught up** — §14 lists what
-must change, and `ROADMAP.md` Phase 3 is that work in order. The
+passed) and the firmware is partway caught up** — the pin map and the
+MCP23017 direction pins are done (§15), so the drivetrain matches the
+harness but has not been driven on it yet. §14 lists what else must
+change, and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
 left to drift — see `ROADMAP.md` for what's built vs. planned.
@@ -601,19 +603,21 @@ the same bug — it is a separate, unsolved one.
 ## 14. What the rewire (rev 2026-09) changes in firmware
 
 `docs/hardware/pinout.csv` rev 2026-10 is **as built** — the harness in
-front of you. The firmware has **not** been updated for it. In order:
+front of you. Items 1 and 2 are **done** (2026-10, see §15); the rest are
+not. In order:
 
-1. **`constants.py` pin numbers** — every motor PWM pin moved. The
-   drivetrain PWM pins are now GP2/GP3/GP4/GP5.
-2. **Direction pins move to an MCP23017 I2C expander.** This is the
-   significant change. `TB6612Motor` currently constructs
-   `Pin(in1)`/`Pin(in2)` directly; it needs to accept an output-bit
-   abstraction so a direction bit can live either on a native Pin or on
-   an expander port. The PWM path does not change.
-   Safety note that makes this acceptable: **PWM=0 short-brakes a TB6612
-   channel regardless of its IN pins**, so `Motor.stop()` and the whole
-   failsafe path stay entirely on Pico-native pins and keep working even
-   if the I2C bus dies.
+1. ~~**`constants.py` pin numbers**~~ — **done.** Every motor PWM pin
+   moved; the drivetrain PWM pins are now GP2/GP3/GP4/GP5. The whole map
+   was transcribed, not just the drivetrain.
+2. ~~**Direction pins move to an MCP23017 I2C expander.**~~ — **done.**
+   `TB6612Motor` takes output-bit objects instead of constructing
+   `Pin(in1)`/`Pin(in2)`, so a direction bit can live on a native Pin or
+   an expander port. The PWM path did not change.
+   Safety note that makes this acceptable: **with PWM at 0 a TB6612
+   channel cannot drive, whatever its IN pins hold** (it short-brakes, or
+   coasts if both are low), so `Motor.stop()` and the whole failsafe path
+   stay entirely on Pico-native pins and keep working even if the I2C bus
+   dies.
 3. **New subsystems** — intake, straightinator, elevator, gripper arm,
    plus the RSL and status LED. None exist yet.
 4. **Servo support** — no servo HAL exists. The two elevator servos are
@@ -667,3 +671,109 @@ front of you. The firmware has **not** been updated for it. In order:
    configuration rather than hard-coding it, because the two conventions
    now coexist and the RSL must stay in sync with the same state the
    failsafe uses.
+
+## 15. Direction pins on the MCP23017 (Phase 3, items 1-2)
+
+What was built to make the drivetrain match the rev 2026-10 harness, and
+the decisions behind it.
+
+### The pin map
+
+`constants.py` holds the whole as-built map, transcribed from
+`pinout.csv`: all four TB6612s, the servos, both RGB LEDs (with
+`RGB_ACTIVE_LOW = True`) and the RSL (`RSL_ACTIVE_LOW = False`), encoder,
+LDR and the three I2C addresses. Pins without code yet are there anyway,
+so the guards can see the whole map. PWM pins are ints (GPIO numbers);
+direction pins are the CSV's own spelling, `"GPA0"`..`"GPB7"`, so the two
+files can be read side by side.
+
+Three guards, because a hand transcription is exactly where a §13-style
+mistake gets in:
+
+- `check_pin_claims()` at boot — no GPIO or expander bit claimed twice,
+  nothing on a radio-owned GPIO (23/24/25/29).
+- `check_pwm_conflicts()` at boot — now every PWM output, not only the
+  motors, and both slice rules: shared compare register (the RGB red pair
+  is the one allowed exception, listed in `PWM_SHARED_OK`) and shared
+  frequency (a 20kHz motor can never sit on a 50Hz servo slice).
+- `tools/test_logic.py` reads `pinout.csv` and fails on any entry that
+  disagrees with `constants.py`.
+
+`check_pwm_neighbours()` is gone: it compared a motor's PWM slice with its
+own direction pins, and direction pins are no longer on the Pico.
+
+### The output-bit contract
+
+`hal/output_bit.py`: an output bit is anything with machine.Pin's
+`value(level)` / `value()` shape and a `label` ("GP4", "MCP GPA0").
+`make_output(spec, expander)` builds a `NativeBit` from an int or an
+`ExpanderBit` from a bit name. `TB6612Motor` only ever sees this shape,
+so moving a direction pin between the Pico and the expander is a
+`constants.py` edit.
+
+One difference the motor has to respect: a native write cannot fail, an
+expander write can.
+
+### Failure semantics
+
+These are the load-bearing decisions; they are also what the host tests
+pin down, and both were mutation-tested.
+
+- **`stop()` never depends on the bus, and never raises.** It zeroes PWM
+  first — which alone stops the channel — then sets the brake/coast IN
+  levels best-effort, swallowing `OSError`. If it raised,
+  `Motor.stop_all()` would abort at that motor and leave the rest
+  running.
+- **A failed direction write makes the motor refuse to drive.** If
+  `set()` cannot write IN1/IN2, the latch may still hold the *previous*
+  direction, and applying duty would drive the wheel backwards. The
+  motor holds PWM at 0, reports duty 0, and counts `direction_faults`.
+  It does not raise: the control loop's exception handler would log at
+  50Hz and drown every other log line.
+- **While the expander is unhealthy, every write is refused** — even one
+  that matches the latch — until `MCP23017_RETRY_MS` has passed. The
+  retry is a full `init()`, not a register write, because a chip that was
+  reset comes back with every pin an input. The window also bounds what
+  a stuck bus costs: one I2C timeout per window, not one per write per
+  tick.
+- **Health is reported once per edge.** The drivetrain logs ERROR when
+  the expander drops and INFO when it returns, and the expander's
+  `mcp_ok` / `mcp_writes` / `mcp_errors` / `mcp_error` go into telemetry
+  (`mcp_ok` and `mcp_errors` are on the PC's state grid).
+- **Boot with the expander missing still boots.** `init()` never raises;
+  the robot comes up, logs why it cannot drive, and keeps retrying.
+
+### Init and bus traffic
+
+`init()` writes OLAT = 0 *before* IODIR = outputs, so no pin ever becomes
+an output holding a stale latch (after a soft reboot the chip keeps
+whatever the last run left). All 16 pins become outputs, spares
+included, all low — every channel coasting until its motor is
+constructed, which then short-brakes it.
+
+The driver keeps a shadow of OLAT and writes only when a bit changes, so
+steady driving costs no I2C time; a reversal costs two one-byte writes.
+There is no periodic resync of the shadow: the chip's RESET is tied to
+3V3 and it shares the Pico's supply, so it should not reset without the
+Pico resetting too. If wheels ever stop responding while `mcp_ok` stays
+TRUE, that assumption is the first thing to doubt.
+
+### Who owns the bus
+
+`RobotContainer.setup_shared_hardware()` builds the I2C bus and the
+expander once, before any subsystem, and passes them in: the bus carries
+the magnetometer, the expander and the INA226, and the expander carries
+direction pins for all seven motors, so neither belongs to the
+drivetrain. `Drivetrain` no longer constructs its own `I2C`.
+
+### Files added or changed
+
+```
+pico/hal/mcp23017.py          # expander driver + ExpanderBit (new)
+pico/hal/output_bit.py        # NativeBit, make_output() (new)
+pico/hal/tb6612.py            # IN pins as output bits; failure rules above
+pico/robot_container.py       # owns the I2C bus + expander
+pico/subsystems/drivetrain.py # takes bus + expander; logs expander edges
+pico/constants.py             # rev 2026-10 pin map + guards
+tools/motor_bench.py          # IN pins via the expander; mb.bus()
+```

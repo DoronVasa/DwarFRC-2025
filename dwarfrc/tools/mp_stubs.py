@@ -8,6 +8,8 @@ import sys, types, time as _t
 if not hasattr(_t, "ticks_ms"):
     _t.ticks_ms = lambda: int(_t.monotonic() * 1000) & 0x3FFFFFFF
     _t.ticks_diff = lambda a, b: ((a - b + 0x20000000) & 0x3FFFFFFF) - 0x20000000
+if not hasattr(_t, "sleep_ms"):
+    _t.sleep_ms = lambda ms: _t.sleep(ms / 1000.0)
 
 
 class Pin:
@@ -27,6 +29,7 @@ class PWM:
     def duty_u16(self, d=None):
         if d is None: return self._duty
         self._duty = d
+    def deinit(self): self._duty = 0
 
 
 class I2C:
@@ -34,6 +37,7 @@ class I2C:
     def __init__(self, *a, **k): pass
     def readfrom_mem(self, *a, **k): raise OSError("no device")
     def writeto_mem(self, *a, **k): raise OSError("no device")
+    def scan(self): return []
 
 
 class WDT:

@@ -28,30 +28,50 @@ The linear duty->RPM assumption is an approximation. It is a decent one
 in the middle of the range and a poor one near zero, which is what the
 stiction term is patching. There is no encoder, so this is open loop and
 cannot be better than the numbers in constants.py.
+
+## Direction pins are objects, not GPIO numbers
+
+IN1/IN2 arrive as output bits (hal/output_bit.py): anything with
+value(level). Since rev 2026-10 they are MCP23017 bits; the PWM pin is
+always native. Two rules follow from the bus being able to fail:
+
+- stop() must work without the bus. It zeroes PWM first - which alone
+  stops the channel driving - and only then tries the IN pins, ignoring
+  a failure. The failsafe path therefore never depends on I2C.
+- set() must not apply duty if the direction write failed. The latch may
+  still hold the OLD direction, and duty on top of that drives the wheel
+  the wrong way. The motor holds PWM at 0 instead and reports the fault.
 """
 
 from machine import PWM, Pin
 
 import constants
 from hal.motor import Motor
+from hal.output_bit import make_output
 
 
 class TB6612Motor(Motor):
-    def __init__(self, name, pwm_gpio, in1_gpio, in2_gpio,
+    def __init__(self, name, pwm_gpio, in1, in2,
                  inverted=False, speed_scale=1.0, min_duty=0.0,
                  brake=True, freq=None):
+        """`in1`/`in2` are output bits (see hal/output_bit.py), not GPIO
+        numbers. `pwm_gpio` is always a native Pico pin."""
         Motor.__init__(self, name, inverted)
         self.speed_scale = float(speed_scale)
         self.min_duty = float(min_duty)
         self.brake = brake
 
-        self._in1 = Pin(in1_gpio, Pin.OUT, value=0)
-        self._in2 = Pin(in2_gpio, Pin.OUT, value=0)
         self._pwm = PWM(Pin(pwm_gpio))
+        self._pwm.duty_u16(0)
         self._pwm.freq(freq or constants.PWM_FREQ_HZ)
+        self._in1 = in1
+        self._in2 = in2
 
         self._duty = 0.0
-        self.gpio = {"pwm": pwm_gpio, "in1": in1_gpio, "in2": in2_gpio}
+        self.direction_faults = 0
+        self.pwm_gpio = pwm_gpio
+        self.wiring = {"pwm": "GP%d" % pwm_gpio,
+                       "in1": in1.label, "in2": in2.label}
 
         # Construct stopped, before anything can command it.
         self.stop()
@@ -86,8 +106,16 @@ class TB6612Motor(Motor):
         if self.inverted:
             forward = not forward
         # TB6612 truth table: IN1 H / IN2 L = one direction, L/H = other.
-        self._in1.value(1 if forward else 0)
-        self._in2.value(0 if forward else 1)
+        try:
+            self._in1.value(1 if forward else 0)
+            self._in2.value(0 if forward else 1)
+        except OSError:
+            # Direction unknown - the expander may still latch the old
+            # one. Refuse to drive rather than risk driving backwards.
+            self.direction_faults += 1
+            self._duty = 0.0
+            self._pwm.duty_u16(0)
+            return
         self._pwm.duty_u16(int(abs(duty) * 65535))
 
     def stop(self):
@@ -96,13 +124,19 @@ class TB6612Motor(Motor):
         self._apply_stop()
 
     def _apply_stop(self):
-        # Short brake is IN1 H + IN2 H. Coast is IN1 L + IN2 L. Either
-        # way duty goes to zero first, so the H-bridge is never left
-        # driving into a direction change.
+        # Duty goes to zero FIRST, on the native PWM pin. That alone stops
+        # the channel driving, so everything after it is refinement.
         self._pwm.duty_u16(0)
+        # Short brake is IN1 H + IN2 H. Coast is IN1 L + IN2 L. On the
+        # expander these can fail; the channel is already stopped, so a
+        # failure here is swallowed - stop() must never raise, or
+        # Motor.stop_all() would leave the motors after this one running.
         level = 1 if self.brake else 0
-        self._in1.value(level)
-        self._in2.value(level)
+        try:
+            self._in1.value(level)
+            self._in2.value(level)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------- telemetry
     def duty(self):
@@ -113,9 +147,11 @@ class TB6612Motor(Motor):
             self.name, self._demand, self._duty)
 
 
-def build_drive_motors():
+def build_drive_motors(expander=None):
     """Construct all four drivetrain motors from constants.
 
+    `expander` is the MCP23017 the direction bits live on; it is only
+    optional for a pin map whose direction pins are all native.
     Returns {name: TB6612Motor}. Every motor is stopped on construction.
     """
     drivers = {d["name"]: d for d in constants.DRIVERS}
@@ -138,8 +174,8 @@ def build_drive_motors():
         motors[name] = TB6612Motor(
             name,
             pwm_gpio=driver["pwm_%s" % suffix],
-            in1_gpio=driver["%sin1" % suffix],
-            in2_gpio=driver["%sin2" % suffix],
+            in1=make_output(driver["%sin1" % suffix], expander),
+            in2=make_output(driver["%sin2" % suffix], expander),
             inverted=constants.MOTOR_INVERTED.get(name, False),
             speed_scale=scale,
             min_duty=constants.MOTOR_MIN_DUTY.get(name, 0.0),

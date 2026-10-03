@@ -52,10 +52,14 @@ change rarely (only on a reversal), and I2C latency at 400kHz is tens of
 microseconds against a 20ms control tick. Speed control stays on native
 PWM.
 
-The safety property that makes this sound: **PWM=0 short-brakes a TB6612
-channel regardless of its IN pins.** So `Motor.stop()`, the disabled
-state and the watchdog failsafe all operate purely on Pico-native pins
-and keep working even if the I2C bus fails completely.
+The safety property that makes this sound: **with PWM at 0 a TB6612
+channel cannot drive, whatever its IN pins hold** (it short-brakes, or
+coasts if both are low). So `Motor.stop()`, the disabled state and the
+watchdog failsafe all operate purely on Pico-native pins and keep working
+even if the I2C bus fails completely. The converse rule matters as much:
+a motor whose direction write fails refuses to drive, because the latch
+may still hold the old direction. Implemented as of 2026-10 —
+`ARCHITECTURE.md` §15.
 
 A 74HC595 shift register (3 pins, SPI-speed, write-only) would also work
 if an MCP23017 is not to hand.
@@ -75,7 +79,10 @@ separate slices:
 | 5, 7 | 50 Hz | 3 servos |
 | 0, 6 | 1 kHz | the other 5 RGB legs |
 
-`constants.check_pwm_conflicts()` guards the first rule at boot.
+`constants.check_pwm_conflicts()` guards both rules at boot, for every
+PWM output in the map (the red pair is the one listed exception), and
+`constants.check_pin_claims()` catches a GPIO or expander bit claimed
+twice.
 
 ### Status LEDs — common anode, active low
 
@@ -124,8 +131,8 @@ spare pin.
 Asked and answered: **skip it.** The firmware polls at 20ms and the
 sensor outputs at 80Hz, so a sample is always fresh and DRDY would only
 tell us something we already know. It would buy nothing and cost a pin.
-(There are 7 spare pins now, so it *could* be wired — but there is still
-no reason to.)
+(There are 4 spare pins, so it *could* be wired — but there is still no
+reason to.)
 
 ### Power
 

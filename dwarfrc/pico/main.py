@@ -98,12 +98,16 @@ class Robot:
         self.telemetry.log("INFO", "boot: %s proto=%d" % (
             constants.DEVICE_ID, constants.PROTOCOL_VERSION))
 
-        for warning in constants.check_pwm_conflicts():
+        # The pin map was transcribed by hand from pinout.csv. These catch
+        # the two mistakes that would not otherwise announce themselves.
+        for warning in (constants.check_pin_claims()
+                        + constants.check_pwm_conflicts()):
             self.telemetry.log("WARN", warning)
 
-        # Builds the drivetrain (four TB6612 channels + the magnetometer),
-        # registers it with the scheduler, sets its default command, and
-        # binds the logical actions. Every motor is constructed stopped.
+        # Builds the I2C bus and the MCP23017 direction expander, then the
+        # drivetrain (four TB6612 channels + the magnetometer), registers
+        # it with the scheduler, sets its default command, and binds the
+        # logical actions. Every motor is constructed stopped.
         self.container.setup()
         Motor.stop_all()
         self.telemetry.log("INFO", "%d motors, %d subsystems"

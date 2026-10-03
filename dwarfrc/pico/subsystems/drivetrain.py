@@ -29,8 +29,6 @@ one.
 
 import math
 
-from machine import I2C, Pin
-
 import constants
 from command_based.subsystem import Subsystem
 from hal.mag3110 import MAG3110, wrap_pi
@@ -77,12 +75,18 @@ def mecanum_wheel_speeds(vx, vy, omega):
 
 
 class Drivetrain(Subsystem):
-    def __init__(self, telemetry=None):
+    def __init__(self, telemetry=None, i2c=None, expander=None):
+        """`i2c` is the shared bus (the magnetometer is on it) and
+        `expander` the MCP23017 carrying the wheels' direction pins. Both
+        are built once by RobotContainer, because neither belongs to the
+        drivetrain alone."""
         Subsystem.__init__(self, "Drivetrain")
         self._telemetry = telemetry
         self.motors = {}
         self.mag = MAG3110()
-        self.i2c = None
+        self.i2c = i2c
+        self.expander = expander
+        self._direction_ok = None          # last expander health logged
 
         self.field_oriented = constants.FIELD_ORIENTED_DEFAULT
         self.field_forward_rad = None      # None = not captured yet
@@ -100,8 +104,10 @@ class Drivetrain(Subsystem):
     def setup(self):
         """Construct hardware. Separate from __init__ so nothing touches a
         pin until the boot sequence says so."""
-        self.motors = build_drive_motors()
+        self.motors = build_drive_motors(self.expander)
         self.stop()
+        if self.expander is not None:
+            self._direction_ok = self.expander.healthy
 
         scales = ", ".join(
             "%s=%.3f" % (n, m.speed_scale) for n, m in sorted(self.motors.items()))
@@ -119,8 +125,6 @@ class Drivetrain(Subsystem):
             self.field_oriented = False
             return
 
-        self.i2c = I2C(0, sda=Pin(constants.I2C0_SDA),
-                       scl=Pin(constants.I2C0_SCL), freq=constants.I2C0_FREQ)
         if self.mag.init(self.i2c):
             self._log("INFO", "MAG3110 online; capturing forward on first "
                               "trustworthy reading")
@@ -134,9 +138,23 @@ class Drivetrain(Subsystem):
         already settled and 'forward' already captured before the robot is
         ever armed."""
         self.mag.update()
+        self._watch_direction_control()
 
         if self.field_forward_rad is None and self.mag.healthy:
             self._capture_forward("power-on")
+
+    def _watch_direction_control(self):
+        """Log the edges of expander health. While it is down, every wheel
+        refuses to drive (see hal/tb6612.py), and the operator should
+        hear why rather than find a robot that silently will not move."""
+        if self.expander is None or self.expander.healthy == self._direction_ok:
+            return
+        self._direction_ok = self.expander.healthy
+        if self._direction_ok:
+            self._log("INFO", "MCP23017 answering again - wheels can drive")
+        else:
+            self._log("ERROR", "MCP23017 lost (%s) - wheels held stopped "
+                               "until it answers" % self.expander.error)
 
     # -------------------------------------------------------------- heading
     def _capture_forward(self, reason):
