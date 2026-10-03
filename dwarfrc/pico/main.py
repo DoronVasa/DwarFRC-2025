@@ -31,6 +31,7 @@ from comms.watchdog import LinkWatchdog
 from command_based import scheduler as scheduler_module
 from control_state import ControlState
 from hal.motor import Motor
+from hal.signal_light import SignalLight
 from robot_container import RobotContainer
 from telemetry import Telemetry
 
@@ -47,6 +48,7 @@ class Robot:
                                         self.telemetry)
 
         self.wdt = None
+        self.signal_light = None      # built first thing in setup()
         self.enabled = False          # effective state, after failsafe
         self.failsafe = True          # starts true: nothing heard yet
         self.loop_hz = 0.0
@@ -65,6 +67,7 @@ class Robot:
             "link_ok": not self.watchdog.tripped,
             "wifi": self.link.connected,
             "wifi_rssi": self.link.rssi(),
+            "rsl_on": self.signal_light.lit if self.signal_light else None,
         })
         t.add_provider(lambda: {
             "loop_hz": round(self.loop_hz, 1),
@@ -94,14 +97,19 @@ class Robot:
         return None
 
     def setup(self):
+        # The RSL goes solid ("on and disabled") before anything else, so
+        # the light is truthful from the first moment the firmware runs.
+        self.signal_light = SignalLight()
         gc.collect()
         self.telemetry.log("INFO", "boot: %s proto=%d" % (
             constants.DEVICE_ID, constants.PROTOCOL_VERSION))
 
-        # The pin map was transcribed by hand from pinout.csv. These catch
-        # the two mistakes that would not otherwise announce themselves.
+        # The pin map was transcribed by hand from pinout.csv, and the
+        # tuning values are edited by hand too. These catch the mistakes
+        # that would not otherwise announce themselves.
         for warning in (constants.check_pin_claims()
-                        + constants.check_pwm_conflicts()):
+                        + constants.check_pwm_conflicts()
+                        + constants.check_fractions()):
             self.telemetry.log("WARN", warning)
 
         # Builds the I2C bus and the MCP23017 direction expander, then the
@@ -152,6 +160,9 @@ class Robot:
             if not want_enabled:
                 self.state.zero_inputs()
         self.scheduler.set_enabled(self.enabled)
+        # Driven from the same effective state the failsafe just decided,
+        # never from what the PC asked for. Before anything below can raise.
+        self.signal_light.update(self.enabled, t)
 
         self.container.poll(self.enabled)
 

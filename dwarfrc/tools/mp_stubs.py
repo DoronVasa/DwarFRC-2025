@@ -32,6 +32,12 @@ class PWM:
     def deinit(self): self._duty = 0
 
 
+class ADC:
+    """Returns `level` (0..65535). Tests that care set it."""
+    def __init__(self, pin): self.pin = pin; self.level = 30000
+    def read_u16(self): return self.level
+
+
 class I2C:
     """Refuses reads by default, which is how a missing sensor behaves."""
     def __init__(self, *a, **k): pass
@@ -47,7 +53,7 @@ class WDT:
 
 def install():
     m = types.ModuleType('machine')
-    m.Pin = Pin; m.PWM = PWM; m.I2C = I2C; m.WDT = WDT
+    m.Pin = Pin; m.PWM = PWM; m.I2C = I2C; m.WDT = WDT; m.ADC = ADC
     sys.modules['machine'] = m
     sys.modules['network'] = types.ModuleType('network')
     return m

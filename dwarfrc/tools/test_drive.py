@@ -24,30 +24,7 @@ def check(label, cond):
 def near(a,b,tol=1e-6): return abs(a-b)<tol
 
 
-class FakeMCPBus:
-    """An MCP23017 at 0x20 on a fake I2C bus. Registers behave as on the
-    chip with IOCON.BANK=0 (sequential writes fill A then B); a GPIO read
-    returns the pad levels, i.e. the latch plus anything `stuck_high`.
-    `dead` makes every transaction fail the way a NACK or timeout does."""
-    def __init__(s):
-        s.reset(); s.dead = False; s.stuck_high = 0; s.log = []; s.attempts = 0
-    def reset(s):                       # power-on: all inputs, latch 0
-        s.regs = bytearray(0x16); s.regs[0] = s.regs[1] = 0xFF
-    def writeto_mem(s, addr, reg, data):
-        s.attempts += 1
-        if s.dead or addr != 0x20: raise OSError(5)
-        for i, b in enumerate(data): s.regs[reg + i] = b
-        s.log.append((reg, bytes(data)))
-    def readfrom_mem(s, addr, reg, n):
-        s.attempts += 1
-        if s.dead or addr != 0x20: raise OSError(5)
-        if reg == 0x12:
-            pads = s.olat() | s.stuck_high
-            return bytes([pads & 0xFF, pads >> 8][:n])
-        return bytes(s.regs[reg:reg + n])
-    def olat(s): return s.regs[0x14] | (s.regs[0x15] << 8)
-    def iodir(s): return s.regs[0x00] | (s.regs[0x01] << 8)
-    def pin(s, n): return (s.olat() >> n) & 1
+from fakes import FakeMCPBus, FakeTelemetry
 
 def new_mcp():
     bus = FakeMCPBus(); mcp = MCP23017(bus); mcp.init(); return mcp
@@ -304,10 +281,6 @@ class FakeMag:
     def heading_deg(s): return math.degrees(s.heading_rad)
     def telemetry(s): return {"mag_ok": s.healthy}
 Motor._registry=[]
-class FakeTelemetry:
-    def __init__(s): s.logs = []; s.providers = []
-    def log(s, level, msg): s.logs.append((level, msg))
-    def add_provider(s, fn): s.providers.append(fn)
 tel = FakeTelemetry()
 bus = FakeMCPBus(); mcp = MCP23017(bus); mcp.init()
 dt = Drivetrain(telemetry=tel, expander=mcp)
@@ -399,8 +372,9 @@ check("RobotContainer.setup() completes with the expander missing", booted)
 check("...logs the expander failure as an ERROR",
       any(lvl=="ERROR" and "MCP23017" in m for lvl, m in tel.logs))
 rc.drivetrain.drive(1.0, 0, 0)
-check("...and every wheel refuses to drive",
-      len(Motor.all())==4 and all(m._pwm.duty_u16()==0 for m in Motor.all()))
+rc.intake.take_in()
+check("...and every motor refuses to drive (4 wheels + intake + straightinator)",
+      len(Motor.all())==6 and all(m._pwm.duty_u16()==0 for m in Motor.all()))
 
 print("\n== motor_bench (host-side smoke test) ==")
 import motor_bench as mb

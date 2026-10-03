@@ -17,10 +17,9 @@ Copy to the Pico alongside the firmware and drive it from the REPL:
     >>> mb.sweep()                # every drivetrain motor, both directions
     >>> mb.sweep(duty=0.25)       # again at quarter speed - must be SLOWER
 
-A channel is named either by its motor ('back_right') or as
-'driver.channel' ('mech.a' = intake, 'mech.b' = straightinator,
-'gripper.a' = gripper roller), so the mechanism channels can be checked
-before they have firmware of their own.
+A channel is named either by its motor ('back_right', 'intake',
+'straightinator') or as 'driver.channel' ('gripper.a' = gripper roller),
+so a channel can be checked before it has a name or firmware of its own.
 
 ROBOT ON BLOCKS. This drives motors at full duty with no failsafe and no
 watchdog - it is a bench instrument, not robot code. Ctrl-C and Thonny's
@@ -60,6 +59,8 @@ from hal.mcp23017 import MCP23017
 from hal.output_bit import NativeBit, make_output
 
 _DRIVERS = dict((d["name"], d) for d in constants.DRIVERS)
+_NAMED = dict(constants.DRIVE_MOTORS)
+_NAMED.update(constants.MECHANISM_MOTORS)
 _I2C_NAMES = {constants.MAG3110_ADDR: "MAG3110",
               constants.MCP23017_ADDR: "MCP23017",
               constants.INA226_ADDR: "INA226"}
@@ -89,8 +90,8 @@ def _expander():
 
 
 def _channel(name):
-    if name in constants.MOTORS:
-        driver_name, channel = constants.MOTORS[name]
+    if name in _NAMED:
+        driver_name, channel = _NAMED[name]
     else:
         parts = name.split(".")
         driver_name, channel = parts[0], parts[-1]
@@ -150,7 +151,8 @@ def bus():
 
 def pins(name=None):
     """Print the pin map. Check this against the physical wiring first."""
-    names = [name] if name else sorted(constants.MOTORS)
+    names = [name] if name else (sorted(constants.DRIVE_MOTORS)
+                                 + sorted(constants.MECHANISM_MOTORS))
     print("%-12s %-7s %-3s %-16s %-10s %s" % (
         "motor", "driver", "ch", "PWM", "IN1", "IN2"))
     for n in names:

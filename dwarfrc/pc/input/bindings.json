@@ -24,7 +24,10 @@
   "actions": {
     "options": "reset_field_forward",
     "triangle": "toggle_field_oriented",
-    "create": "calibrate_heading"
+    "create": "calibrate_heading",
+    "r2_button": "intake_coral",
+    "r1": "unjam_coral",
+    "dpad_down": "reset_state"
   },
   "fallback_axis_map": {
     "left_x": 0,

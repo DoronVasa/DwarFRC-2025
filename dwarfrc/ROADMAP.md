@@ -197,21 +197,48 @@ Three steps, decided by the human. **Each mechanism's behaviour is
 described by the human before its code is written** — the design is
 theirs, not inferred from the hardware.
 
-**Step 1 — Intake, Straightinator, Coral Cradle.** The coral path: three
-mechanisms that work together and need nothing new in the HAL — two DC
-motors on the already-proven TB6612 + expander path, and one ADC input.
+**Step 1 — Intake, Straightinator, Coral Cradle, plus the RSL and the
+state machine.** The RSL was pulled forward from step 3 at the human's
+request (2026-10). **Written and host-tested, not yet run on the robot.**
+Design in `ARCHITECTURE.md` §17; bring-up in `docs/SETUP.md` §6c.
 
-- [ ] **Split `constants.MOTORS`** into drivetrain and mechanism groups;
-      `build_drive_motors()` currently assumes it is drivetrain-only. The
-      mechanism drivers (`MECH_DRIVER`, `GRIPPER_DRIVER`) are already in
-      `constants.DRIVERS`; their channels just have no motor names yet.
-      Mechanism motors run on the 5V BEC, so their `MOTOR_FREE_RPM` /
-      `MOTOR_MIN_DUTY` are not comparable with the drivetrain's.
-- [ ] **Intake** subsystem (MECH TB6612 A).
-- [ ] **Straightinator** subsystem (MECH TB6612 B).
-- [ ] **Coral Cradle** — sensor-only: photoresistor on GP26 → "coral
-      present". No filter cap is fitted; see the LDR risk below.
-- [ ] Their logical actions in `bindings.json` and `robot_container.py`.
+- [x] **`constants.MOTORS` split** into `DRIVE_MOTORS` and
+      `MECHANISM_MOTORS`; `build_mechanism_motors()` builds the latter.
+      `MOTOR_FREE_RPM` / `MOTOR_MIN_DUTY` / `MOTOR_INVERTED` stay
+      drivetrain-only; mechanisms invert via `MECHANISM_INVERTED`.
+- [x] **Intake + straightinator** — one subsystem, because they always
+      run together. R2 held intakes (intake 0.2, straightinator 1.0), but
+      only while the robot is EMPTY. R1 held unjams (both reverse, own
+      speeds). All speeds and inversions in `constants.py`.
+- [x] **Coral cradle** — the photoresistor flags a coral by a sudden
+      *drop* against running ambient light, not a fixed threshold (no LED
+      lights the cradle). The two knobs: `CRADLE_DROP_FRACTION` (how far)
+      and `CRADLE_DROP_MS` (how long).
+- [x] **Pickup reverse** — on every coral flag, both run backwards for
+      `PICKUP_REVERSE_MS` (1 s; straightinator 1.0, intake 0.2), to spit
+      out a second coral. R2 cannot interrupt it.
+- [x] **State machine, 7 states** — EMPTY, HANDOFF, CORAL_IN_GRIPPER,
+      L1-L4. HANDOFF was added to the human's six after discussion: the
+      cradle flags a coral once and the gripper has no sensor, so only a
+      state can remember an interrupted handoff. Step 1 implements
+      EMPTY -> HANDOFF; **D-pad down** returns to EMPTY from any state,
+      at any time, enabled or not.
+- [x] **RSL** — solid when disabled, blinking when enabled, driven from
+      the failsafe's effective state; the Pico's onboard LED is its exact
+      twin.
+- [x] Logical actions in `bindings.json` (R2 `intake_coral`, R1
+      `unjam_coral`, D-pad down `reset_state`) and the driver station's
+      state grid and cradle plot.
+
+On the robot, still to do (`docs/SETUP.md` §6c):
+
+- [ ] Directions: `MECHANISM_INVERTED` for both motors (unverified).
+- [ ] Tune the cradle in the real room: `CRADLE_DROP_FRACTION`,
+      `CRADLE_DROP_MS` (starting values 0.5 / 100 ms).
+- [ ] Tune `UNJAM_*` speeds (starting values copied from the pickup
+      reverse - nobody chose them yet).
+- [ ] Measure a real FRC RSL and set `RSL_ON_MS` / `RSL_OFF_MS` (1 Hz
+      placeholder - FRC publishes no rate, see `ARCHITECTURE.md` §17).
 
 **Step 2 — Elevator, Arm, Gripper.** The scoring end, and the step with
 all the new hardware support.
@@ -227,12 +254,12 @@ all the new hardware support.
       contact, and losing I2C must mean "elevator disabled", never "limits
       never trip" (`ARCHITECTURE.md` §14 item 7).
 - [ ] **Arm** (angle servo) and **Gripper** roller (GRIPPER TB6612 A).
+- [ ] **The handoff routine** — HANDOFF -> CORAL_IN_GRIPPER, restarted if
+      the robot is re-enabled in HANDOFF — and the L1-L4 transitions.
+      Behaviour to be described by the human first.
 
-**Step 3 — Status LEDs and RSL.**
+**Step 3 — Status LEDs.** (The RSL moved to step 1.)
 
-- [ ] **RSL** — solid when disabled, 1Hz blink when enabled, in sync with
-      the Pico's onboard LED. Must be driven from the same state the
-      failsafe uses, not a separate flag.
 - [ ] **RGB status LEDs (x2)** — robot state by colour. **Common anode,
       so every leg is active low**: invert the duty, and drive all six
       pins high early in boot, because `duty_u16(0)` is full brightness.
@@ -242,6 +269,21 @@ all the new hardware support.
       Note the asymmetry with the RSL, which is active high.
 
 ### Verified in host-side testing (Phase 3 so far)
+
+**Step 1 (`tools/test_coral.py`).** The RSL pattern and its
+lockstep with the onboard LED; the intake's wiring, directions, speeds
+and inversion; the drop detector against a coral, a flicker, a shallow
+dip, a room dimming over a minute, a wiggling coral and a dark room, with
+both knobs proven to come from `constants.py`; the state machine; and the
+whole robot driven through `main.Robot.control_tick` with real control
+frames - R2, R1 and D-pad down in every combination above, the pickup
+reverse's length and speeds, detection ignored while disabled, the state
+surviving disable, and the RSL going solid the moment the failsafe trips
+while the PC still asks for ENABLED. Eight deliberate mutations of the
+rules (R2 able to cut the reverse short, R2 ignoring the state, the RSL
+following the PC's request, and so on) each make the suite fail.
+
+**Items 1-2:**
 
 Both suites now run from any directory — they had a path to an old
 sandbox hardcoded, so neither ran from a fresh clone — and `test_drive.py`

@@ -4,8 +4,10 @@ Status: **Phases 1-2 implemented and working, but on the robot's PREVIOUS
 harness. The rewire is finished (rev 2026-10, as built, and first power-up
 passed) and the drivetrain works on it** — the pin map and the MCP23017
 direction pins are done (§15) and the robot drives correctly (2026-10b).
-The other mechanisms have no code yet: §14 lists what else must change,
-and `ROADMAP.md` Phase 3 is that work in order. The
+The coral path (intake, straightinator, cradle), the state machine and the
+RSL are written and host-tested but not yet run on the robot (§17). §14
+lists what else must change, and `ROADMAP.md` Phase 3 is that work in
+order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
 left to drift — see `ROADMAP.md` for what's built vs. planned.
@@ -842,4 +844,143 @@ the RIGHT TB6612 was never at fault — GP3 was the whole story.
 4. **A broken pin is recorded in the pin map, not just worked around.**
    `DAMAGED_GPIO` makes the guard reject it, so nobody "tidies" a wire
    back onto it later.
+
+## 17. Coral path, state machine and RSL (Phase 3, step 1)
+
+Behaviour specified by the human before any code was written (2026-10);
+the decisions and the reasons behind them are recorded here.
+
+### The RSL, and the onboard LED as its twin
+
+FRC convention: solid while disabled, blinking while enabled. The Pico's
+onboard LED does exactly the same thing at exactly the same time.
+
+- **It follows the effective state.** `main.control_tick` calls
+  `SignalLight.update(self.enabled, t)` right after the failsafe decides
+  `enabled` - never with `ControlState.enabled`, which is only what the PC
+  asked for. When the link goes stale while the PC still says ENABLED,
+  the light goes solid on the same tick the motors are zeroed. This is
+  the rule ROADMAP set for the RSL ("driven from the same state the
+  failsafe uses, not a separate flag"), and a test enforces it.
+- **The two lights cannot drift.** One pattern is computed per tick and
+  every output is written from it in the same call. Each output remembers
+  what it last showed, so a write that failed is retried on the next tick.
+  The only difference is latency: the RSL is a GPIO, the onboard LED sits
+  behind the CYW43 radio chip and trails it by microseconds.
+- **Enabling is visible at once.** Each enable starts with an OFF phase.
+- **The blink rate is a placeholder.** FRC publishes none. WPILib's status
+  light reference says only "Blinking - Robot On and Enabled", and the
+  roboRIO generates the blink inside its closed FPGA image. WPILib's
+  open-source HAL has no number either (checked 2026-10: the SystemCore
+  and simulation `HAL_GetRSLState` are stubs). Community advice is to film
+  a real RSL and count frames. `RSL_ON_MS` / `RSL_OFF_MS` are therefore
+  500 / 500 (1 Hz) until someone measures a real one.
+
+### Intake and straightinator: one subsystem
+
+They always run together, so `subsystems/intake.py` owns both motors.
+The scheduler hands both to one command at a time; no command can drive
+one without deciding what the other does. Positive speed pulls coral in;
+`MECHANISM_INVERTED` corrects wiring, and speeds are 0..1 magnitudes whose
+direction comes from the action (`check_fractions()` warns at boot about a
+negative one rather than silently clamping it).
+
+`constants.MOTORS` was split into `DRIVE_MOTORS` and `MECHANISM_MOTORS`.
+`MOTOR_FREE_RPM` / `MOTOR_MIN_DUTY` / `MOTOR_INVERTED` stay drivetrain-only:
+mechanisms are not speed-matched and run on a different rail, so their
+numbers would not be comparable anyway.
+
+### Who wins when commands collide
+
+Source of truth: the docstring of `commands/coral_commands.py`. In short:
+
+| Situation | Result |
+|---|---|
+| Coral flagged while R2 intakes | The pickup reverse interrupts R2 |
+| R2 pressed during the pickup reverse | Ignored - the reverse is not interruptible |
+| R2 still held when the reverse ends | No resume: an interrupted held binding needs a fresh press, and the robot is no longer EMPTY anyway |
+| R2 pressed in any state but EMPTY | Ignored (one coral at a time) |
+| R1 and R2 together | R1 wins - unjam is not interruptible |
+| R1 pressed during the pickup reverse | Waits for the reverse, then takes over |
+| D-pad down | Always: from any state, enabled or not, mid-reverse included |
+
+The held-binding detail is load-bearing and now documented on
+`RobotContainer.bind_held`: once a held command has been scheduled it
+counts as used until the button is released, so a command interrupted
+while its button is still held is not restarted. A schedule that is
+*refused* is retried every tick while held. Bindings are polled in order,
+so when one held command replaces another the replacement can start one
+tick (20 ms) late.
+
+### The state machine: seven states, not six
+
+`EMPTY, HANDOFF, CORAL_IN_GRIPPER, L1, L2, L3, L4` (`state_machine.py`).
+The human proposed six - no state for "coral in the cradle but not in the
+gripper", because with no algae a coral should never rest in the cradle.
+Agreed for a *resting* state, but the handoff itself takes time and can
+be interrupted, so HANDOFF was added (decided together, 2026-10) to mean
+"a coral is in the cradle and the handoff is pending or running". The
+reason is that nothing else can remember it. The cradle flags a coral
+once, on arrival, and the gripper has no sensor. If the robot is disabled
+mid-handoff, or a grab misses, the state machine is the only record that
+a coral is waiting.
+
+Implemented in step 1: `EMPTY -> HANDOFF` on a flag, the pickup reverse on
+every flag whatever the state, R2 only in EMPTY, and `reset()` (D-pad
+down) cancelling everything the machine started. The state survives
+disable on purpose: disabling the robot does not move the coral. Step 2
+adds `HANDOFF -> CORAL_IN_GRIPPER` (the handoff routine, restarted if the
+robot is re-enabled in HANDOFF) and the L1-L4 transitions. Until then a
+flagged coral leaves the robot in HANDOFF until D-pad down.
+
+### Cradle detection: a drop against ambient, not a threshold
+
+No LED lights the cradle, so the photoresistor sees room light, and no
+fixed reading means "coral". `DropDetector` (`subsystems/cradle.py`) keeps
+a running baseline of ambient that follows the light **up quickly** (250 ms
+time constant) and **down slowly** (5 s). A coral's shadow arrives within a
+few ticks, long before the baseline can follow, so it is measured against
+the room as it was a moment earlier. A room dimming slowly is tracked and
+never flagged. That asymmetry is what makes it a spike detector.
+
+- **Flag:** reading below `ambient * (1 - CRADLE_DROP_FRACTION)` for
+  `CRADLE_DROP_MS` continuously - the two knobs the human asked for.
+- **Once per coral:** after a flag the detector latches until the light
+  has been back above the line for `CRADLE_REARM_MS`, so a coral sitting
+  in the cradle is one coral, and a wiggle is not a second one.
+- **Honest when it can't see:** below `CRADLE_MIN_AMBIENT` the room is too
+  dark to cast a shadow; detection pauses and `cradle_dark` says why.
+- **Only acted on while enabled:** flags are drained every tick (one
+  raised while disabled never fires late), but only acted on while
+  enabled - coral only moves when the robot does, and people handling a
+  disabled robot shade the cradle. A flag while disabled is still logged,
+  so the sensor can be tested by hand.
+- **Median of 5 ADC reads per tick:** no filter cap is fitted, and a
+  single sample landing on a motor's switching edge can't move a median.
+
+Known limit: a sustained shadow over the cradle looks exactly like a coral.
+`CRADLE_DROP_MS` filters out brief ones; nothing in software can tell a
+long one apart. A dedicated LED shining at the sensor would remove the
+problem, if it becomes one.
+
+### Telemetry added
+
+`rsl_on` (state), `robot_state`, `robot_state_ms`, `intake_mode`,
+`intake_duty`, `cradle_raw`, `cradle_ambient`, `cradle_line`,
+`cradle_drop`, `cradle_flag`, `cradle_dark`, `cradle_count`. The driver
+station shows the state ones in its grid and plots raw / ambient / line,
+which is the tuning view for the cradle.
+
+### Files added
+
+```
+pico/state_machine.py           # the 7-state machine
+pico/subsystems/intake.py       # intake + straightinator
+pico/subsystems/cradle.py       # DropDetector + Cradle subsystem
+pico/commands/coral_commands.py # R2 / R1 / pickup reverse / reset
+pico/hal/signal_light.py        # RSL + onboard LED
+pico/hal/light_sensor.py        # median-filtered ADC read
+tools/test_coral.py             # unit + whole-robot tests for all of it
+tools/fakes.py                  # shared test doubles
+```
 

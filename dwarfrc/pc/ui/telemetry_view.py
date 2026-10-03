@@ -45,21 +45,32 @@ class TelemetryView(QWidget):
         self.plot_loop.setYRange(0, 60)
         self.plot_battery = self._make_plot("Battery (V)")
         self.plot_heading = self._make_plot("Heading (deg, field-relative)")
+        # Cradle tuning: a coral is flagged when "light" stays under "line"
+        # for CRADLE_DROP_MS. Ambient is the running baseline the line
+        # hangs off. See constants.py "cradle".
+        self.plot_cradle = self._make_plot(
+            "Cradle light (white) / ambient (green) / drop line (red)")
 
         self.s_loop = _Series(self.plot_loop, "#4aa3df", "loop_hz")
         self.s_battery = _Series(self.plot_battery, "#e0a33e", "battery_v")
         self.s_heading = _Series(self.plot_heading, "#7fc36b", "heading_rel_deg")
+        self.s_cradle = _Series(self.plot_cradle, "#e8e8e8", "cradle_raw")
+        self.s_ambient = _Series(self.plot_cradle, "#7fc36b", "cradle_ambient")
+        self.s_line = _Series(self.plot_cradle, "#c25b5b", "cradle_line")
 
         plots = QVBoxLayout()
         plots.addWidget(self.plot_loop)
         plots.addWidget(self.plot_battery)
         plots.addWidget(self.plot_heading)
+        plots.addWidget(self.plot_cradle)
 
         self.indicators = {}
         grid_box = QGroupBox("State")
         self.grid = QGridLayout(grid_box)
         for i, key in enumerate((
             "enabled", "failsafe", "link_ok", "wifi", "wifi_rssi",
+            "robot_state", "intake_mode", "cradle_flag", "cradle_drop",
+            "cradle_dark", "cradle_count",
             "field_oriented", "field_frame_active",
             "field_forward_deg", "heading_rel_deg",
             "mag_ok", "mag_field", "mcp_ok", "mcp_errors",
@@ -98,6 +109,9 @@ class TelemetryView(QWidget):
         # "how far off my field reference am I" is the operator question.
         self.s_heading.add(
             t_s, msg.get("heading_rel_deg") if msg.get("mag_ok") else None)
+        self.s_cradle.add(t_s, msg.get("cradle_raw"))
+        self.s_ambient.add(t_s, msg.get("cradle_ambient"))
+        self.s_line.add(t_s, msg.get("cradle_line"))
 
         merged = dict(msg)
         merged.update(msg.get("state", {}))
@@ -110,8 +124,11 @@ class TelemetryView(QWidget):
     def _render(key, value):
         if isinstance(value, bool):
             colour = "#7fc36b" if value else "#c25b5b"
-            if key == "failsafe":
+            if key in ("failsafe", "cradle_dark"):
                 colour = "#c25b5b" if value else "#7fc36b"
+            if key == "cradle_flag":
+                # A coral, not a fault: amber while one is in the cradle.
+                colour = "#e0a33e" if value else "#7a9ac2"
             if key == "speed_match":
                 # Not a fault either way - it is a configuration state.
                 colour = "#e0a33e" if value else "#7a9ac2"

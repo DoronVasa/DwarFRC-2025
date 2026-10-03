@@ -173,12 +173,13 @@ What should end up on the board:
 
 ```
 main.py  constants.py  clock.py  control_state.py  robot_container.py
-telemetry.py  secrets.py
+state_machine.py  telemetry.py  secrets.py
 comms/          protocol.py  link.py  watchdog.py
 command_based/  command.py  subsystem.py  scheduler.py
-subsystems/     drivetrain.py
-commands/       drive_command.py
+subsystems/     drivetrain.py  intake.py  cradle.py
+commands/       drive_command.py  coral_commands.py
 hal/            motor.py  tb6612.py  mag3110.py  mcp23017.py  output_bit.py
+                signal_light.py  light_sensor.py
 ```
 
 Check it by eye in the Pico pane — and make sure **`secrets.py` is there**,
@@ -258,15 +259,15 @@ exercises one layer.
 | 1 | Launch `app.py` with the Pico powered | Discovery shows a green "beacon Nms ago"; Pico address populates |
 | 2 | Watch the Connection panel | Telemetry "receiving"; last packet under ~150ms |
 | 3 | Watch the Log panel | Pico's boot lines appear, including `MCP23017 online at 0x20` and `MAG3110 online`. No WARN about pins or PWM slices |
-| 4 | Watch the State grid | `enabled` FALSE, `failsafe` FALSE, `link_ok` TRUE, `loop_hz` ≈ 50 |
+| 4 | Watch the State grid, and the robot | `enabled` FALSE, `failsafe` FALSE, `link_ok` TRUE, `loop_hz` ≈ 50. The RSL **and the Pico's onboard LED** are both solid |
 | 5 | Check the plots | Loop rate scrolls steadily near 50Hz. Battery is empty — the INA226 has no code yet, this is correct |
-| 6 | Click DISABLED to enable | Button turns green; `enabled` goes TRUE in telemetry within ~100ms |
+| 6 | Click DISABLED to enable | Button turns green; `enabled` goes TRUE in telemetry within ~100ms. The RSL and onboard LED go dark at once, then blink together |
 | 7 | Move the left stick — **robot on blocks** | `drive` values in the State grid track the stick, `wheel_duty` follows, the wheels turn. `mcp_ok` stays TRUE |
 | 8 | Press **Triangle** | Log shows `drive frame -> robot-oriented`; press again to switch back |
 | 9 | Press **Space** | Instantly DISABLED; `drive` snaps to zero |
 | 10 | Enable, then unplug the controller | Auto-DISABLES, reason shown under the button |
 | 11 | Enable, then power-cycle the Pico | PC auto-DISABLES on link loss, then rediscovers and reconnects on its own. Robot comes back DISABLED |
-| 12 | Enable, then kill `app.py` | On the Pico's serial: `link stale (250ms) - failsafe, motors zeroed` within ~250ms |
+| 12 | Enable, then kill `app.py` | On the Pico's serial: `link stale (250ms) - failsafe, motors zeroed` within ~250ms. The RSL stops blinking and goes solid at the same moment |
 
 Step 12 is the important one. It is the whole safety argument: the robot
 protects itself when the PC vanishes, without the PC having gotten a
@@ -382,7 +383,89 @@ inversion, not speed matching.
 
 ---
 
+## 6c. Coral path bring-up (intake, straightinator, cradle)
+
+Robot on blocks, no coral yet. Upload the files in §3, then work down.
+
+### 1. Directions
+
+Hold **R2**. Both the intake and the straightinator must pull coral **in**
+(toward the cradle). Any motor pushing outward gets flipped in
+`constants.MECHANISM_INVERTED` - never with a negative speed, which
+`check_fractions()` reports at boot. To check one motor on its own from
+the Shell: `mb.spin('intake', duty=0.3)` or `mb.spin('straightinator',
+duty=0.3)` (§7b).
+
+The speeds are all in `constants.py`, section "coral path", each a 0..1
+fraction: `INTAKE_SPEED` / `STRAIGHTINATOR_SPEED` for R2, the
+`PICKUP_REVERSE_*` pair and `PICKUP_REVERSE_MS` for the automatic reverse,
+the `UNJAM_*` pair for R1.
+
+### 2. Tune the cradle
+
+The cradle has no LED of its own; it watches ambient room light and flags
+a coral when the light **drops** suddenly and stays down. The bottom plot
+in the driver station shows it: **white** is the light reading, **green**
+is ambient (the running baseline), **red** is the drop line. A coral is
+flagged when white stays under red for `CRADLE_DROP_MS`.
+
+1. Watch the plot with the cradle empty. White and green should sit
+   together; `cradle_dark` must be FALSE (if it is TRUE the room is too
+   dark for this method - more light, or lower `CRADLE_MIN_AMBIENT`).
+2. Place a coral in the cradle by hand, the way it arrives. White should
+   fall well below red. Detection is ignored while DISABLED, but the log
+   still says `cradle flagged a coral while disabled - ignored`, which is
+   the quickest way to test the sensor.
+3. Adjust the two knobs in `constants.py`, section "cradle":
+   - **Not flagging** → the drop is too shallow: lower
+     `CRADLE_DROP_FRACTION` (0.5 means "half as bright as the room").
+   - **Flagging on shadows** (a hand passing, leaning over the robot) →
+     raise `CRADLE_DROP_FRACTION`, or raise `CRADLE_DROP_MS` so brief
+     shadows are ignored.
+
+A sustained shadow over the cradle will always look like a coral - that is
+the limit of ambient-light sensing, not a bug to tune away.
+
+### 3. The full sequence
+
+Enabled, still on blocks:
+
+| Do this | Expect |
+|---|---|
+| Hold R2 | Both pull in. `intake_mode` = intake, `robot_state` = EMPTY |
+| Feed a coral while holding R2 | When it reaches the cradle: both reverse for `PICKUP_REVERSE_MS` (1s), then stop. `robot_state` → HANDOFF. The log says `state EMPTY -> HANDOFF` |
+| Keep holding R2 | Nothing. R2 is ignored in any state but EMPTY |
+| Hold R1 | Both reverse at the unjam speeds, in any state, for as long as you hold it |
+| Press D-pad down | `robot_state` → EMPTY. Works at any time, enabled or not |
+| Release R2, press it again | Intaking again |
+
+In step 1 nothing hands the coral to the gripper yet, so after every
+detection the robot waits in HANDOFF until **D-pad down**. That is
+expected until step 2 writes the handoff.
+
+### 4. The RSL
+
+Disabled: the RSL and the Pico's onboard LED are both solid. Enabled: both
+blink, in step. The rate is `RSL_ON_MS` / `RSL_OFF_MS` in
+`constants.py` - a 1 Hz placeholder, because FRC publishes no official
+rate. If you can film a real FRC robot's RSL, count the frames over ten
+blinks and put the real numbers there.
+
+---
+
 ## 7. Troubleshooting
+
+**R2 does nothing.**
+Check `robot_state` in the State grid. Intake only runs in EMPTY: one coral
+at a time. If a coral fell out or a detection was false, press **D-pad
+down**, then release and press R2 again. If `robot_state` is EMPTY and
+`intake_mode` stays `stopped`, check `mcp_ok` - the mechanism motors'
+direction pins are on the expander too.
+
+**The robot reverses when there is no coral (false cradle flags).**
+Something is shading the cradle long enough to look like a coral. See
+§6c step 2: raise `CRADLE_DROP_FRACTION` or `CRADLE_DROP_MS`. Watch the
+cradle plot while it happens.
 
 **No beacon, but the Pico's serial shows WiFi up.**
 Most likely your hotspot drops broadcast traffic between clients (Android

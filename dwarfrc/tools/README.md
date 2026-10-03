@@ -9,6 +9,8 @@ python3 tools/test_logic.py    # pin map vs pinout.csv, pin guards, protocol,
                                # watchdog, scheduler, bindings
 python3 tools/test_drive.py    # kinematics, FOC, speed matching, TB6612,
                                # MCP23017 + I2C failure behaviour, boot, bench
+python3 tools/test_coral.py    # RSL, intake, cradle detector, state machine,
+                               # and the whole robot driven by control frames
 ```
 
 They run from any directory and exit non-zero on a failure. Needs Python 3
@@ -19,6 +21,12 @@ Worth re-running after any change to the drivetrain maths, the speed
 matching, the axis conventions in `bindings.json` — and **after any edit
 to `constants.py` or `pinout.csv`**: `test_logic.py` reads the CSV and
 fails if a single pin disagrees.
+
+`test_coral.py` builds the real `main.Robot` on a fake I2C bus and drives
+it tick by tick with control frames and a hand-moved clock, the way the PC
+would - so R1/R2/D-pad down, the cradle, the failsafe and the RSL are all
+exercised through the production control loop, not a re-implementation of
+it. Test doubles shared by the suites live in `fakes.py`.
 
 `test_drive.py` drives the motors through a fake MCP23017 on a fake I2C
 bus (`FakeMCPBus`), including a bus that dies mid-drive. That is where the

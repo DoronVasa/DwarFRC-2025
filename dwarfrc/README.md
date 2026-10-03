@@ -49,12 +49,15 @@ RGB LEDs and an RSL.
 **The drivetrain works on the new harness** (2026-10b): `constants.py`
 holds the rev 2026-10b pin map (checked against `pinout.csv` by the host
 tests), the direction pins run through the MCP23017, and all four wheels
-drive correctly from the driver station. Everything else — intake,
-straightinator, cradle, elevator, arm, gripper, LEDs, RSL, INA226 — has
-pins in `constants.py` but no code. `ROADMAP.md` Phase 3 sets the order:
-coral path first, then the scoring mechanisms, then the lights. **Each
-mechanism's behaviour is specified by the human before it is written** —
-ask, don't infer it from the hardware.
+drive correctly from the driver station. **Phase 3 step 1 is written and
+host-tested but not yet run on the robot:** the coral path (intake and
+straightinator on R2/R1, the cradle detecting coral by a drop in ambient
+light, the automatic reverse), the robot's 7-state state machine (D-pad
+down resets it), and the RSL with the onboard LED as its twin
+(`ARCHITECTURE.md` §17). Elevator, arm, gripper, RGB LEDs and the INA226
+have pins in `constants.py` but no code. `ROADMAP.md` Phase 3 sets the
+order. **Each mechanism's behaviour is specified by the human before it
+is written** — ask, don't infer it from the hardware.
 
 Five things a new agent should not re-derive:
 
@@ -107,6 +110,10 @@ inventing a new one.
   the default, even for testing convenience.
 - **The Pico must zero motors on its own if the PC link goes stale** —
   don't make safety depend on the PC reliably sending a DISABLED frame.
+- **The RSL shows the effective state, after the failsafe** — never what
+  the PC asked for. The onboard LED is its exact twin. People around the
+  robot trust that light; it must never blink while the motors are held
+  zeroed. `ARCHITECTURE.md` §17.
 - **Communication/command-receiving code must not directly drive
   mechanisms.** `comms/` only ever updates shared state. Subsystems go in
   `pico/subsystems/`, commands in `pico/commands/`, hardware drivers in
@@ -144,14 +151,16 @@ pico/                    # MicroPython firmware
   clock.py                 # wrap-safe monotonic ms since boot
   control_state.py          # shared state object; the comms/mechanism seam
   robot_container.py         # builds the I2C bus + expander, subsystems, bindings
+  state_machine.py           # EMPTY / HANDOFF / CORAL_IN_GRIPPER / L1-L4
   telemetry.py                # telemetry snapshots + rate-limited logs
   secrets.example.py           # copy to secrets.py (gitignored)
   comms/                        # protocol.py, link.py, watchdog.py
   command_based/                 # framework only: command, subsystem, scheduler
-  subsystems/                      # drivetrain.py
-  commands/                         # drive_command.py
+  subsystems/                      # drivetrain.py, intake.py, cradle.py
+  commands/                         # drive_command.py, coral_commands.py
   hal/                               # motor.py (ABC), tb6612.py, mag3110.py,
-                                     # mcp23017.py (direction pins), output_bit.py
+                                     # mcp23017.py (direction pins), output_bit.py,
+                                     # signal_light.py (RSL), light_sensor.py
 
 pc/                      # PySide6 driver station
   app.py                 # always-on-top window, 50Hz control tick
@@ -178,6 +187,11 @@ pc/                      # PySide6 driver station
 | motor gearing / speed matching | `constants.MOTOR_FREE_RPM`, `SPEED_MATCH_ENABLED` — rail-dependent, re-measure after a rail change |
 | which rail a load runs on | `docs/hardware/harness_build_guide.csv` § POWER — wiring, not code |
 | heading sign or calibration | `constants.MAG_*` |
+| intake / straightinator speeds, reverse time, inversion | `constants.py` "coral path" — every speed a 0..1 fraction |
+| how the cradle decides "coral" | `constants.CRADLE_DROP_FRACTION` / `CRADLE_DROP_MS` — `docs/SETUP.md` §6c |
+| who wins between R1, R2 and the auto-reverse | `pico/commands/coral_commands.py` (docstring is the source of truth) |
+| the robot's states and their transitions | `pico/state_machine.py` |
+| RSL blink timing | `constants.RSL_ON_MS` / `RSL_OFF_MS` |
 
 ## Conventions
 

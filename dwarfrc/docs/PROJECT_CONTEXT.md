@@ -29,7 +29,7 @@ firmware, and the drivetrain's firmware predates the rewire.
 | Drivetrain | 4x N20 via 2x TB6612FNG, mecanum | MAG3110 heading |
 | Intake | 1x DC motor (reversible) | — |
 | Straightinator | 1x DC motor (reversible), grippy wheels | — |
-| Coral Cradle | passive | photoresistor (blocked = coral present), no filter cap fitted |
+| Coral Cradle | passive | photoresistor on ambient light, no filter cap fitted. No LED shines on it, so a coral is detected as a sudden drop against the room's light, not a fixed threshold (`ARCHITECTURE.md` §17) |
 | Elevator | 2x TK320MG continuous-rotation servo (2S-powered), 2-stage rigged | mouse-wheel quadrature encoder + INA226 current for travel limits |
 | Roller Gripper Arm | 1x TowerPro 9g servo (angle) + 1x DC motor (rollers) | — |
 

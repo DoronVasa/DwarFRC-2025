@@ -147,15 +147,27 @@ class TB6612Motor(Motor):
             self.name, self._demand, self._duty)
 
 
+def _build(name, driver_name, channel, expander, **kwargs):
+    """One TB6612 channel from the pin map. Direction bits are resolved
+    through make_output(), so they may be native or on the expander."""
+    driver = dict((d["name"], d) for d in constants.DRIVERS)[driver_name]
+    suffix = "a" if channel == "a" else "b"
+    return TB6612Motor(
+        name,
+        pwm_gpio=driver["pwm_%s" % suffix],
+        in1=make_output(driver["%sin1" % suffix], expander),
+        in2=make_output(driver["%sin2" % suffix], expander),
+        brake=constants.MOTOR_BRAKE_ON_STOP,
+        **kwargs)
+
+
 def build_drive_motors(expander=None):
-    """Construct all four drivetrain motors from constants.
+    """Construct all four drivetrain motors from constants.DRIVE_MOTORS.
 
     `expander` is the MCP23017 the direction bits live on; it is only
     optional for a pin map whose direction pins are all native.
     Returns {name: TB6612Motor}. Every motor is stopped on construction.
     """
-    drivers = {d["name"]: d for d in constants.DRIVERS}
-
     if constants.SPEED_MATCH_ENABLED:
         # Everything is held to the slowest wheel. Anything else means the
         # wheels disagree about ground speed, and a mecanum base that
@@ -165,20 +177,28 @@ def build_drive_motors(expander=None):
         robot_max_rpm = None
 
     motors = {}
-    for name, (driver_name, channel) in constants.MOTORS.items():
-        driver = drivers[driver_name]
-        suffix = "a" if channel == "a" else "b"
+    for name, (driver_name, channel) in constants.DRIVE_MOTORS.items():
         free_rpm = constants.MOTOR_FREE_RPM.get(name, 1.0)
         scale = 1.0 if robot_max_rpm is None else robot_max_rpm / free_rpm
-
-        motors[name] = TB6612Motor(
-            name,
-            pwm_gpio=driver["pwm_%s" % suffix],
-            in1=make_output(driver["%sin1" % suffix], expander),
-            in2=make_output(driver["%sin2" % suffix], expander),
+        motors[name] = _build(
+            name, driver_name, channel, expander,
             inverted=constants.MOTOR_INVERTED.get(name, False),
             speed_scale=scale,
-            min_duty=constants.MOTOR_MIN_DUTY.get(name, 0.0),
-            brake=constants.MOTOR_BRAKE_ON_STOP,
-        )
+            min_duty=constants.MOTOR_MIN_DUTY.get(name, 0.0))
+    return motors
+
+
+def build_mechanism_motors(names, expander=None):
+    """Construct the named motors from constants.MECHANISM_MOTORS.
+
+    Mechanism motors are not speed-matched: no speed_scale, no stiction
+    floor - set(0.2) means 20% duty. Each subsystem builds only the motors
+    it owns, so two subsystems can never both hold one channel.
+    """
+    motors = {}
+    for name in names:
+        driver_name, channel = constants.MECHANISM_MOTORS[name]
+        motors[name] = _build(
+            name, driver_name, channel, expander,
+            inverted=constants.MECHANISM_INVERTED.get(name, False))
     return motors

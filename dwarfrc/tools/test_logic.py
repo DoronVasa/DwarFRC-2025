@@ -55,9 +55,15 @@ for drv in constants.DRIVERS:
                     drv["name"], key, gp(drv[key]), csv_sig, csv_pins.get(csv_sig)))
 check("every motor channel (PWM + both IN bits) matches the CSV", mismatch == [])
 for m in mismatch: print("   ->", m)
-check("drivetrain MOTORS map each wheel to the channel the CSV names",
-      all(CHANNEL_SIGNAL[constants.MOTORS[w]] == w.replace("_"," ").title()
-          for w in constants.MOTORS))
+check("DRIVE_MOTORS maps each wheel to the channel the CSV names",
+      all(CHANNEL_SIGNAL[constants.DRIVE_MOTORS[w]] == w.replace("_"," ").title()
+          for w in constants.DRIVE_MOTORS))
+check("MECHANISM_MOTORS names the channels the CSV calls Intake and Straightinator",
+      CHANNEL_SIGNAL[constants.MECHANISM_MOTORS["intake"]] == "Intake"
+      and CHANNEL_SIGNAL[constants.MECHANISM_MOTORS["straightinator"]] == "Straightinator")
+check("no channel is named twice across DRIVE_MOTORS and MECHANISM_MOTORS",
+      len(set(constants.DRIVE_MOTORS.values()) | set(constants.MECHANISM_MOTORS.values()))
+      == len(constants.DRIVE_MOTORS) + len(constants.MECHANISM_MOTORS))
 check("the unused gripper channel B is unwired in constants too",
       csv_pins.get("Gripper Roller BIN1") is None
       and constants.GRIPPER_DRIVER["pwm_b"] is None)

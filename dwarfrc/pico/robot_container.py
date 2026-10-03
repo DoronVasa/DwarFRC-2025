@@ -13,6 +13,11 @@ a pin until the boot sequence explicitly says so.
 from machine import I2C, Pin
 
 import constants
+from commands.coral_commands import (
+    IntakeCoralCommand,
+    ResetStateCommand,
+    UnjamCommand,
+)
 from commands.drive_command import (
     CalibrateHeadingCommand,
     DriveCommand,
@@ -20,7 +25,10 @@ from commands.drive_command import (
     ToggleFieldOrientedCommand,
 )
 from hal.mcp23017 import MCP23017
+from state_machine import RobotStateMachine
+from subsystems.cradle import Cradle
 from subsystems.drivetrain import Drivetrain
+from subsystems.intake import Intake
 
 HELD = "held"
 PRESSED = "pressed"
@@ -35,6 +43,9 @@ class RobotContainer:
         self.i2c = None
         self.expander = None
         self.drivetrain = None
+        self.intake = None
+        self.cradle = None
+        self.state_machine = None
         self._bindings = {}          # action -> (mode, command)
         self._held_active = {}       # action -> command currently running
         self._toggled = set()
@@ -51,8 +62,24 @@ class RobotContainer:
         self.scheduler.set_default_command(
             self.drivetrain, DriveCommand(self.drivetrain, self.state))
 
+        # The coral path: intake + straightinator, the cradle sensor, and the
+        # state machine that ties them together.
+        self.intake = Intake(self.expander)
+        self.intake.setup()
+        self.scheduler.register_subsystem(self.intake)
+
+        self.cradle = Cradle()
+        self.cradle.setup()
+        self.scheduler.register_subsystem(self.cradle)
+
+        self.state_machine = RobotStateMachine(
+            self.scheduler, self.intake, self.telemetry)
+
         if self.telemetry:
             self.telemetry.add_provider(self.drivetrain.telemetry)
+            self.telemetry.add_provider(self.intake.telemetry)
+            self.telemetry.add_provider(self.cradle.telemetry)
+            self.telemetry.add_provider(self.state_machine.telemetry)
 
         self.configure_bindings()
 
@@ -96,9 +123,25 @@ class RobotContainer:
         self.bind_held("calibrate_heading",
                        CalibrateHeadingCommand(drivetrain, self.telemetry))
 
+        # Coral path. Who wins when these collide is documented, and
+        # enforced, in commands/coral_commands.py.
+        self.bind_held("intake_coral",
+                       IntakeCoralCommand(self.intake, self.state_machine))
+        self.bind_held("unjam_coral", UnjamCommand(self.intake))
+        self.bind_pressed("reset_state",
+                          ResetStateCommand(self.state_machine))
+
     # ------------------------------------------------------------ binding api
     def bind_held(self, action, command):
-        """Run while the action is held, cancel on release (whileTrue)."""
+        """Run while the action is held, cancel on release (whileTrue).
+
+        Load-bearing detail: once scheduled, the binding counts as used
+        until the button is RELEASED. If the command is interrupted while
+        the button is still held - R2's intake cut off by the pickup
+        reverse - it is not restarted; the button must be pressed again.
+        If the schedule is refused (the subsystem is busy with a command
+        that cannot be interrupted), it is retried every tick while held.
+        """
         self._bindings[action] = (HELD, command)
 
     def bind_pressed(self, action, command):
@@ -158,6 +201,21 @@ class RobotContainer:
         for action in list(self._toggled):
             if not self.scheduler.is_scheduled(self._bindings[action][1]):
                 self._toggled.discard(action)
+
+        self._poll_cradle(enabled)
+
+    def _poll_cradle(self, enabled):
+        """Coral flags are drained every tick, so one raised while disabled
+        can never fire late on enable, and acted on only while enabled -
+        coral only moves when the robot does, and people handling a
+        disabled robot cast shadows on the cradle."""
+        if self.cradle is None or not self.cradle.take_arrival():
+            return
+        if enabled:
+            self.state_machine.coral_detected()
+        elif self.telemetry:
+            self.telemetry.log("INFO", "cradle flagged a coral while "
+                                       "disabled - ignored")
 
     def _note_unbound(self, action):
         self.unbound_actions[action] = self.unbound_actions.get(action, 0) + 1

@@ -161,14 +161,21 @@ GRIPPER_DRIVER = {               # VM on the 5V BEC. Channel B unused.
 DRIVERS = (LEFT_DRIVER, RIGHT_DRIVER, MECH_DRIVER, GRIPPER_DRIVER)
 
 # Logical motor name -> (driver name, channel). Channel is "a" or "b".
-# Drivetrain only, for now: build_drive_motors() builds everything listed
-# here. The mechanism channels above get names when MOTORS is split into
-# drivetrain and mechanism groups (ROADMAP Phase 3).
-MOTORS = {
+# Two groups, because they live on different rails (drivetrain on 2S,
+# mechanisms on the 5V BEC) and only the drivetrain is speed-matched:
+# MOTOR_FREE_RPM / MOTOR_MIN_DUTY / MOTOR_INVERTED below describe the
+# drivetrain only, and a number for one group means nothing for the other.
+DRIVE_MOTORS = {
     "front_left": ("left", "a"),
     "back_left": ("left", "b"),
     "front_right": ("right", "a"),
     "back_right": ("right", "b"),
+}
+
+# The gripper roller (GRIPPER_DRIVER channel A) joins this with step 2.
+MECHANISM_MOTORS = {
+    "intake": ("mech", "a"),
+    "straightinator": ("mech", "b"),
 }
 
 # Per-motor inversion. On a mirrored drivebase one side is normally
@@ -280,6 +287,61 @@ DRIVE_AXIS_LIMIT = 1.0
 DRIVE_MIN_OUTPUT = 0.0           # below this magnitude, output is zeroed
 
 
+# --------------------------------------------------------------- coral path
+# Intake + straightinator (MECH TB6612, 5V BEC). They always run together.
+# Every *_SPEED is a fraction of full duty, 0..1. The DIRECTION comes from
+# the action (R2 pulls in, the pickup reverse and R1 push out), never from
+# the sign of these numbers; check_fractions() warns at boot if one is
+# outside 0..1.
+#
+# Inversion: True flips that motor's direction. BRING-UP: hold R2 on blocks
+# and watch each motor - anything pushing coral OUT gets flipped here.
+MECHANISM_INVERTED = {
+    "intake": False,
+    "straightinator": False,
+}
+
+# R2 held: pull coral in. Only while the robot is EMPTY.
+INTAKE_SPEED = 0.2
+STRAIGHTINATOR_SPEED = 1.0
+
+# The moment the cradle flags a coral, both run backwards for this long -
+# so if two coral came in at once, the first stays in the cradle and the
+# second is spat back out. R2 cannot interrupt it.
+PICKUP_REVERSE_MS = 1000
+PICKUP_REVERSE_INTAKE_SPEED = 0.2
+PICKUP_REVERSE_STRAIGHTINATOR_SPEED = 1.0
+
+# R1 held: manual unjam, both backwards. Separate from the pickup reverse
+# on purpose. Starting values only - nobody has tuned these yet.
+UNJAM_INTAKE_SPEED = 0.2
+UNJAM_STRAIGHTINATOR_SPEED = 1.0
+
+# --------------------------------------------------------------- cradle
+# Coral detection by a DROP in ambient light, not a fixed threshold: no LED
+# shines on the cradle, so "dark" depends on the room. The firmware keeps a
+# running estimate of ambient (the baseline) and flags a coral when the
+# photoresistor reading falls well below it and stays there.
+# Higher reading = brighter (LDR to 3V3, 10k to GND, junction on GP26).
+#
+# The two knobs that define the "spike":
+CRADLE_DROP_FRACTION = 0.5       # how far below ambient: 0.5 = half as bright
+CRADLE_DROP_MS = 100             # ...and for how long, continuously
+#
+# Tuning for the baseline itself - leave these alone unless the plot says
+# otherwise. Ambient follows the light DOWN slowly, so a coral's sudden
+# shadow is measured against the room as it was a moment ago, while a
+# room slowly dimming is not mistaken for a coral. It follows UP quickly,
+# so the cradle is ready again soon after a coral leaves it.
+CRADLE_BASELINE_FALL_MS = 5000   # time constant going darker
+CRADLE_BASELINE_RISE_MS = 250    # time constant going brighter
+CRADLE_REARM_MS = 300            # light back above the drop line this long
+                                 # before another coral can be flagged
+CRADLE_MIN_AMBIENT = 1500        # below this (of 65535) the room is too dark
+                                 # to see a shadow: detection pauses, and
+                                 # telemetry says so (cradle_dark)
+CRADLE_SAMPLES = 5               # ADC reads per tick, median taken
+
 # --------------------------------------------------------------- servos
 # 50 Hz, 1-2 ms pulses, 3.3V signal on all three. V+ differs per servo
 # (elevator on 2S through the INA226 shunt, arm on the BEC) - that is
@@ -308,6 +370,19 @@ RGB1_BLUE_FREQ_HZ = PWM_FREQ_HZ
 RSL_PIN = 22                     # physical pin 29. Plain digital - NEVER PWM it:
 RSL_ACTIVE_LOW = False           # slice 3A would output the intake's duty.
 
+# The Pico's own onboard LED mirrors the RSL exactly. On a Pico 2 W it
+# hangs off the CYW43 radio chip, not a GPIO, so it is addressed by name.
+ONBOARD_LED_PIN = "LED"
+
+# RSL pattern, as on an FRC robot: solid ON while disabled, blinking while
+# enabled. FRC publishes no blink rate - WPILib's docs say only "blinking",
+# and the roboRIO generates it inside its closed FPGA image (checked
+# 2026-10, see ARCHITECTURE.md section 17). These are a 1 Hz placeholder:
+# film a real RSL, count frames for ten blinks, and put the numbers here.
+# Each enable starts with an OFF phase, so enabling is visible at once.
+RSL_ON_MS = 500
+RSL_OFF_MS = 500
+
 # Unclaimed, for reference only: GP11, GP21, GP27. None of them can carry
 # an independent PWM (see PROJECT_CONTEXT "PWM slice allocation").
 
@@ -335,6 +410,33 @@ def pwm_slice(gpio):
     share a compare register - they cannot hold different duty cycles.
     """
     return (gpio // 2) % 8, "AB"[gpio % 2]
+
+
+# Every speed that must be a 0..1 fraction (see the coral path section).
+SPEED_FRACTIONS = (
+    "INTAKE_SPEED", "STRAIGHTINATOR_SPEED",
+    "PICKUP_REVERSE_INTAKE_SPEED", "PICKUP_REVERSE_STRAIGHTINATOR_SPEED",
+    "UNJAM_INTAKE_SPEED", "UNJAM_STRAIGHTINATOR_SPEED",
+)
+
+
+def check_fractions():
+    """Return warnings for tuning values outside their legal range. A
+    negative speed would silently reverse an action, so it is reported
+    rather than quietly clamped."""
+    problems = []
+    g = globals()
+    for name in SPEED_FRACTIONS:
+        value = g[name]
+        if not 0.0 <= value <= 1.0:
+            problems.append("%s = %r is outside 0..1 - direction comes from "
+                            "the action, not the sign" % (name, value))
+    if not 0.0 < CRADLE_DROP_FRACTION < 1.0:
+        problems.append("CRADLE_DROP_FRACTION = %r must be between 0 and 1"
+                        % CRADLE_DROP_FRACTION)
+    if RSL_ON_MS <= 0 or RSL_OFF_MS <= 0:
+        problems.append("RSL_ON_MS and RSL_OFF_MS must both be positive")
+    return problems
 
 
 def pwm_outputs():
