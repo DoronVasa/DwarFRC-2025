@@ -7,8 +7,11 @@ goals, and constraints — read it before making architecture decisions.
 
 ## Hardware
 
-Rev 2026-09. **`docs/hardware/pinout.csv` is the source of truth for pin
-numbers** — this section is a summary and can drift.
+Rev 2026-10, **AS BUILT**: mechanical assembly and all soldering are
+complete. The robot has not been powered on yet
+(`docs/FIRST_POWERUP.md`). **`docs/hardware/pinout.csv` is the source of
+truth for pin numbers** — this section is a summary and can drift;
+`harness_build_guide.csv` is the long form with rails and resistors.
 
 - Footprint: 4.66in x 5.33in, roughly 1kg.
 - Brain: Raspberry Pi Pico 2 W (RP2350A). 26 usable GPIO
@@ -17,12 +20,15 @@ numbers** — this section is a summary and can drift.
 
 ### Mechanisms
 
+All of it is physically built. None of it except the drivetrain has
+firmware, and the drivetrain's firmware predates the rewire.
+
 | Mechanism | Actuation | Sensing |
 |---|---|---|
 | Drivetrain | 4x N20 via 2x TB6612FNG, mecanum | MAG3110 heading |
 | Intake | 1x DC motor (reversible) | — |
 | Straightinator | 1x DC motor (reversible), grippy wheels | — |
-| Coral Cradle | passive | photoresistor (blocked = coral present) |
+| Coral Cradle | passive | photoresistor (blocked = coral present), no filter cap fitted |
 | Elevator | 2x TK320MG continuous-rotation servo (2S-powered), 2-stage rigged | mouse-wheel quadrature encoder + INA226 current for travel limits |
 | Roller Gripper Arm | 1x TowerPro 9g servo (angle) + 1x DC motor (rollers) | — |
 
@@ -70,6 +76,29 @@ separate slices:
 
 `constants.check_pwm_conflicts()` guards the first rule at boot.
 
+### Status LEDs — common anode, active low
+
+Two RGB LEDs (identical colour on both, one Pico pin per leg) plus the
+RSL. Confirmed on the bench: the RGB LEDs light only with the supply
+positive on the common leg, so both commons go to **3V3**, not ground,
+and a leg turns on when its GPIO goes **low**.
+
+Three firmware consequences, all easy to get wrong once:
+
+- Invert every duty — write `65535 - duty`.
+- `duty_u16(0)` holds the pin low, which is **full brightness**. An
+  uninitialised PWM or a brightness variable defaulting to 0 blasts both
+  LEDs on. Drive all six LED pins high early in boot.
+- **The RSL is active *high*** — it is a discrete LED wired anode to
+  GPIO. So the RGB legs and the RSL have opposite polarity in the same
+  subsystem.
+
+The commons stay on 3V3 rather than 5V even though 5V would give green
+and blue the headroom they lack: a pin driven high would sit only 1.7V
+below a 5V anode (close enough to red's 2.0V to glow faintly instead of
+going off), and with the Pico unpowered its high-impedance pins would let
+5V back-feed through the LEDs into the pads and the 3V3 rail.
+
 Two consequences of how tight this is, both load-bearing:
 
 - **LED 1's blue leg runs at 20 kHz**, not 1 kHz, because slice 4's
@@ -114,10 +143,12 @@ is used as a BEC only — no BLDC motors are fitted.)
 | TB6612 **VCC** + **STBY**, all four drivers | Pico 3V3(OUT), pin 36 |
 | MCP23017 / MAG3110 / INA226 VDD | 3V3 |
 
-Both splits are per-device, so they are easy to get wrong while wiring:
-**VM is per driver** (two drivers on the pack, two on the BEC) and **V+ is
-per servo** (two on the pack, one on the BEC). `docs/hardware/pinout.csv`
-lists them individually.
+Both splits are per-device: **VM is per driver** (two drivers on the pack,
+two on the BEC) and **V+ is per servo** (two on the pack, one on the BEC).
+`docs/hardware/harness_build_guide.csv` lists them individually, along with
+the ground rule and the bulk-capacitance note. This is wired as described;
+the rail checks in `docs/FIRST_POWERUP.md` confirm it with a meter before
+the battery ever goes on.
 
 - 5V into **VSYS (pin 39)**, never VBUS (pin 40). The Pico's VBUS→VSYS
   schottky means feeding VSYS is the documented way to run it with USB

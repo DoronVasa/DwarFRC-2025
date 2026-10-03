@@ -1,3 +1,9 @@
+# HISTORICAL - DO NOT WIRE FROM THIS FILE.
+# Raw export of the original 2026-08 pinout spreadsheet, for the robot's
+# FIRST harness - four drivetrain motors and nothing else. That harness no
+# longer exists: the robot was fully rewired in 2026-09/10. Kept only as a
+# record of the build that the ARCHITECTURE.md section 13 postmortem is about.
+# Current wiring: pinout.csv (as built) and harness_build_guide.csv (detail).
 PI,,,COMPONANT,,,MOTOR,CONNECTED TO:
 PIN,GP,I2C,Componant name,PIN,,Back Right,Right TB6612FNG A
 1,0,I2C0 SDA,MAG3110 (Magnetometer),SDA,,Front RIght,Right TB6612FNG B

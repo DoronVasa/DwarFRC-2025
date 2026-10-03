@@ -4,23 +4,24 @@ Start-to-finish for a machine and a Pico that have never run this before.
 Order matters: the robot side is brought up first and verified over USB
 serial, so that when the PC side fails you know it is the PC side.
 
-Nothing here makes a motor move. There is no concrete motor driver yet
-(Phase 2), so the worst outcome of a mistake at this stage is a Pico that
-reboots.
+**If the robot has never been powered on, stop and read
+`docs/FIRST_POWERUP.md` first.** This file assumes power has been applied
+safely at least once. Motors move from §6b onward.
 
 ---
 
 ## 0. Before anything — the wiring check
 
-Two items are unresolved in hardware and worth confirming while the robot
-is on the bench rather than after it misbehaves.
+The harness is built to `docs/hardware/pinout.csv` rev 2026-10 and every
+PWM pin was verified on a distinct slice before soldering, so the boot log
+should be free of PWM warnings. If one appears, `constants.py` and the
+physical wiring have diverged — and right now they *have*, deliberately:
+the firmware still holds the pre-rewire pins until Phase 3 lands.
 
-Both are now resolved: Right PWM A is on **GP5**, all four motor PWM
-pins are on distinct slices, and TB6612 STBY is tied to VCC. The boot log
-should be free of PWM warnings — if one appears, `constants.py` and the
-physical wiring have diverged.
+### Rail check — meter in hand, before the first power-on
 
-### Rail check (rev 2026-09b) — meter in hand, before the first power-on
+(The fuller version of this, plus the short-circuit checks that come
+before it, is `docs/FIRST_POWERUP.md`. This table is the summary.)
 
 The robot runs on **two rails**, and which one a device gets is decided
 per device. Getting it backwards destroys something. Pack connected, Pico

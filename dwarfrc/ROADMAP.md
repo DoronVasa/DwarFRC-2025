@@ -1,18 +1,22 @@
 # Roadmap
 
-## Status: Phases 1-2 working on hardware. Robot being rewired (rev 2026-09).
+## Status: ROBOT FULLY BUILT (2026-10). Software and testing is all that is left.
 
 The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
 "only turned one way" was a wire on a GND pin, see `ARCHITECTURE.md` §13.
 
-**The robot is mechanically complete** and is being wired to pinout rev
-2026-09b — intake, straightinator, elevator, gripper arm and status LEDs.
-The pinout is checked and solder-ready (every physical pin and PWM slice
-verified against the board; per-board harness tables and a solder order
-are at the bottom of the CSV). The firmware in `pico/` still matches the
-OLD wiring and will not run on the new harness until Phase 3 lands;
-`constants.py` gets updated from the CSV once the iron is down.
+**Mechanical and electrical are both COMPLETE.** All soldering is done and
+the harness matches `docs/hardware/pinout.csv` rev 2026-10 — intake,
+straightinator, elevator, gripper arm, two RGB status LEDs and the RSL.
+
+**It has never been powered on.** `docs/FIRST_POWERUP.md` is the
+pre-flight check and comes first.
+
+Everything remaining is software. The firmware in `pico/` still matches
+the OLD harness: `constants.py` holds the pre-rewire pin numbers, so even
+the drivetrain will not work correctly until Phase 3 lands. Phases 1-2
+are proven, but on a harness that no longer exists.
 
 ## Resolved before implementation
 
@@ -129,12 +133,19 @@ on magnitude instead of elapsed time, and the Qt always-on-top flag name.
 - [ ] Measure and set `MOTOR_MIN_DUTY` per motor.
 - [ ] Run the §6 smoke test against real hardware (still never done).
 
-## Phase 3 — rewire + mechanisms (NEXT, not started)
+## Phase 3 — catch the firmware up to the built robot (NEXT, not started)
 
-Do these in order; each depends on the one before.
+The hardware is done, so nothing here is blocked on anything physical.
+Do them in order; each depends on the one before.
 
-- [ ] **`constants.py` for rev 2026-09.** Every motor PWM pin moved.
-      Drivetrain PWM is now GP2/GP3/GP4/GP5.
+- [ ] **Run `docs/FIRST_POWERUP.md` first.** Everything below assumes the
+      robot has been powered once without incident and the I2C bus scans
+      all three devices.
+
+- [ ] **Rebuild `constants.py` from `pinout.csv` (rev 2026-10).** Every
+      motor PWM pin moved; drivetrain PWM is now GP2/GP3/GP4/GP5. The file
+      carries a header saying plainly that its pin block is stale — delete
+      that header as part of this change, not before.
 - [ ] **MCP23017 driver + direction-bit abstraction.** All 14 motor
       direction pins live on the expander. `TB6612Motor` builds
       `Pin(in1)`/`Pin(in2)` directly today; it needs to take an
@@ -156,7 +167,13 @@ Do these in order; each depends on the one before.
 - [ ] **RSL** — solid when disabled, 1Hz blink when enabled, in sync with
       the Pico's onboard LED. Must be driven from the same state the
       failsafe uses, not a separate flag.
-- [ ] **RGB status LED** — robot state by colour.
+- [ ] **RGB status LEDs (x2)** — robot state by colour. **Common anode,
+      so every leg is active low**: invert the duty, and drive all six
+      pins high early in boot, because `duty_u16(0)` is full brightness.
+      The two reds share one compare register (GP12/GP28 are both slice
+      6A) so they are identical in hardware; green and blue need the same
+      value written twice. LED 1's blue runs at 20kHz, the rest at 1kHz.
+      Note the asymmetry with the RSL, which is active high.
 - [ ] **INA226** pack voltage into telemetry (replaces the never-wired
       battery divider; `BATTERY_ADC_PIN` can go).
 
@@ -174,11 +191,9 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
       wanted and bench testing says they survive it.
 - [x] MECH and GRIPPER TB6612 VM stay on the 5V BEC. VM is per driver —
       do not bus all four together.
-- [ ] **Not wired yet.** Both splits are per-device and easy to get wrong
-      with the iron in hand; check each driver and each servo against the
-      CSV before power-on. `docs/SETUP.md` §0 has the meter-in-hand rail
-      check, and the CSV ends with a solder order that keeps each step
-      testable before the next one buries it.
+- [x] **Wired, 2026-10.** Not yet verified under power — the rail checks
+      in `docs/FIRST_POWERUP.md` are the confirmation, and they are meter
+      measurements taken before the battery ever goes on.
 - [ ] Bulk caps (100-470uF + 0.1uF) at the LEFT/RIGHT drivers' VM pins.
 
 ### Hardware risks carried into Phase 3
@@ -197,6 +212,13 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
       duty, so expect the low end of the usual N20 range.
 - [ ] Elevator travel limits depend on current sensing. Until that works,
       the elevator can drive itself into its own end stops.
+- [ ] **No filter cap on the LDR.** The recommended 100nF from GP26 to GND
+      was deliberately skipped. If the coral reading is unusable, try a
+      software median first, then fit the cap — the symptom that says
+      "pickup, not sensor" is a reading that is steady with motors stopped
+      and jumps when the drivetrain spins up. The 10k divider resistor is
+      also an untuned starting value. See the LDR note in
+      `harness_build_guide.csv`.
 - [x] **INA226 scope — decided.** The shunt sits in the elevator servos'
       2S feed and carries nothing else; VBUS taps the pack for voltage.
       The drivetrain is deliberately outside the shunt path, which is what
