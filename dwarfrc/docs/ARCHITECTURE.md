@@ -1,8 +1,9 @@
 # Architecture
 
-Status: **Phases 1-2 implemented and working; hardware being rewired (rev 2026-09)**.
-The firmware in `pico/` matches the OLD wiring. §14 lists what must change
-for the new pinout. The
+Status: **Phases 1-2 implemented and working, but on the robot's PREVIOUS
+harness. The rewire is finished (rev 2026-10, as built, and first power-up
+passed) and the firmware in `pico/` has not caught up** — §14 lists what
+must change, and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
 left to drift — see `ROADMAP.md` for what's built vs. planned.
@@ -599,8 +600,8 @@ the same bug — it is a separate, unsolved one.
 
 ## 14. What the rewire (rev 2026-09) changes in firmware
 
-`docs/hardware/pinout.csv` rev 2026-09 is the target. The firmware has
-**not** been updated for it. In order:
+`docs/hardware/pinout.csv` rev 2026-10 is **as built** — the harness in
+front of you. The firmware has **not** been updated for it. In order:
 
 1. **`constants.py` pin numbers** — every motor PWM pin moved. The
    drivetrain PWM pins are now GP2/GP3/GP4/GP5.
@@ -656,3 +657,13 @@ the same bug — it is a separate, unsolved one.
      encoder gives position, current gives contact, and losing the I2C
      bus must fail to "no limit sensing, elevator disabled" rather than
      to "limits never trip".
+8. **The status LEDs are active low; the RSL is active high.** Both RGB
+   LEDs are common anode (commons on 3V3), so a leg lights when its pin
+   goes low and every duty must be inverted. The trap is that
+   `duty_u16(0)` is full brightness, so the six LED pins must be driven
+   high early in boot — before anything that can raise — or a crash during
+   init leaves both LEDs on at 100%. The RSL, being a discrete LED, is the
+   opposite polarity. Whatever drives the LEDs should take the polarity as
+   configuration rather than hard-coding it, because the two conventions
+   now coexist and the RSL must stay in sync with the same state the
+   failsafe uses.

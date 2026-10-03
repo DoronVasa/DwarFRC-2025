@@ -78,15 +78,15 @@ BATTERY_DIVIDER_RATIO = 3.0
 
 # ---------------------------------------------------------------------------
 # *** STALE: EVERY PIN NUMBER BELOW IS THE OLD (PRE-REWIRE) HARNESS. ***
-# docs/hardware/pinout.csv rev 2026-09b is the source of truth and the robot
-# is being soldered to it. Nothing here has been updated to match yet:
+# docs/hardware/pinout.csv rev 2026-10 is the source of truth and the robot
+# IS ALREADY SOLDERED TO IT. Nothing here has been updated to match yet:
 #   - all seven motor PWM pins moved
 #   - the 14 direction pins are no longer Pico pins at all; they live on an
 #     MCP23017 at 0x20, so RIGHT_DRIVER/LEFT_DRIVER's ain1/ain2/bin1/bin2
 #     stop being GPIO numbers and become expander bits
-#   - two more TB6612s (mechanism + gripper), three servos, an RGB LED, the
-#     RSL, an elevator encoder, a photoresistor and an INA226 do not appear
-#     here at all
+#   - two more TB6612s (mechanism + gripper), three servos, TWO RGB LEDs
+#     (common anode, active low), the RSL (active high), an elevator encoder,
+#     a photoresistor and an INA226 do not appear here at all
 # Do not "fix" one pin in isolation: this block and the CSV must move
 # together, and TB6612Motor needs the direction-bit abstraction first.
 # See ROADMAP Phase 3 and ARCHITECTURE section 14.
@@ -95,7 +95,7 @@ BATTERY_DIVIDER_RATIO = 3.0
 # --------------------------------------------------------------- motors
 PWM_FREQ_HZ = 20000              # above audible; TB6612 tolerates up to 100kHz
 
-# TB6612FNG wiring, per docs/hardware/pinout.csv (rev 2026-08).
+# TB6612FNG wiring, per the SUPERSEDED rev 2026-08 pinout (see header above).
 # STBY on both drivers is tied to VCC, so there is no software standby
 # control - Motor.stop() must drive the IN pins, never assert standby.
 #

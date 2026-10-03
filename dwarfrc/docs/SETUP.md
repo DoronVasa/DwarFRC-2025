@@ -4,23 +4,27 @@ Start-to-finish for a machine and a Pico that have never run this before.
 Order matters: the robot side is brought up first and verified over USB
 serial, so that when the PC side fails you know it is the PC side.
 
-Nothing here makes a motor move. There is no concrete motor driver yet
-(Phase 2), so the worst outcome of a mistake at this stage is a Pico that
-reboots.
+Pico-side work happens in **Thonny** throughout — §1 sets it up.
+
+First power-up is done (`docs/FIRST_POWERUP.md`, passed 2026-10), so this
+file picks up from a robot that powers on safely. Motors move from §6b
+onward, and note that **Thonny's Stop button does not stop a motor** — see
+§1.
 
 ---
 
 ## 0. Before anything — the wiring check
 
-Two items are unresolved in hardware and worth confirming while the robot
-is on the bench rather than after it misbehaves.
+The harness is built to `docs/hardware/pinout.csv` rev 2026-10 and every
+PWM pin was verified on a distinct slice before soldering, so the boot log
+should be free of PWM warnings. If one appears, `constants.py` and the
+physical wiring have diverged — and right now they *have*, deliberately:
+the firmware still holds the pre-rewire pins until Phase 3 lands.
 
-Both are now resolved: Right PWM A is on **GP5**, all four motor PWM
-pins are on distinct slices, and TB6612 STBY is tied to VCC. The boot log
-should be free of PWM warnings — if one appears, `constants.py` and the
-physical wiring have diverged.
+### Rail check — meter in hand, before the first power-on
 
-### Rail check (rev 2026-09b) — meter in hand, before the first power-on
+(The fuller version of this, plus the short-circuit checks that come
+before it, is `docs/FIRST_POWERUP.md`. This table is the summary.)
 
 The robot runs on **two rails**, and which one a device gets is decided
 per device. Getting it backwards destroys something. Pack connected, Pico
@@ -50,29 +54,74 @@ first enable.
 
 ---
 
-## 1. Flash MicroPython on the Pico 2 W
+## 1. Thonny, and flashing MicroPython
 
-The Pico 2 W needs a **RP2350** build. An RP2040 Pico W build will not
-boot on it.
+**All Pico-side work on this project is done in [Thonny](https://thonny.org).**
+Editing, uploading, the REPL and firmware flashing all happen there — there
+is no `mpremote`, no `rshell`, no command-line deploy step. Instructions
+throughout this file are written as Thonny actions.
 
-1. Download the latest Pico 2 W firmware `.uf2` from
-   <https://micropython.org/download/RPI_PICO2_W/>. Version 1.24 or
-   newer — earlier builds predate solid RP2350 support.
-2. Hold **BOOTSEL**, plug the USB cable in, release. A drive named
-   `RP2350` appears.
-3. Drag the `.uf2` onto it. The board reboots on its own.
+### One-time Thonny setup
 
-Verify:
+1. Install Thonny and open it.
+2. **Tools → Options → Interpreter**.
+3. Interpreter: **MicroPython (Raspberry Pi Pico)**.
+4. Port: pick the Pico (`COMx` on Windows, `/dev/ttyACM0` on Linux). Leaving
+   it on "Try to detect automatically" is fine with only one board plugged in.
+5. **View → Files**. You get two panes: your computer's files on top, **
+   Raspberry Pi Pico** underneath. That bottom pane is the board's flash.
 
-```bash
-pip install mpremote
-mpremote connect list          # find the port: COMx on Windows, /dev/ttyACM0 on Linux
-mpremote connect COM5 exec "import sys; print(sys.implementation)"
+### Flashing MicroPython
+
+The Pico 2 W needs an **RP2350** build. An RP2040 Pico W build will not boot
+on it.
+
+In Thonny: **Tools → Options → Interpreter → "Install or update
+MicroPython (UF2)"**. Hold **BOOTSEL**, plug the USB cable in, release —
+Thonny detects the board and offers a target/variant list. Pick
+**Raspberry Pi Pico 2 W**, version 1.24 or newer (earlier builds predate
+solid RP2350 support), and install.
+
+Manual alternative if that dialog gives trouble: download the `.uf2` from
+<https://micropython.org/download/RPI_PICO2_W/>, hold BOOTSEL while
+plugging in, and drag the file onto the `RP2350` drive that appears. The
+board reboots itself.
+
+Verify — in the Thonny **Shell** pane:
+
+```python
+import sys; print(sys.implementation)
 ```
 
-You want to see `MicroPython` and a version ≥ 1.24. If `mpremote` cannot
-see the port on Windows, the board is probably still in BOOTSEL mode —
-unplug and replug without holding the button.
+You want `MicroPython` and a version ≥ 1.24. If the Shell shows nothing and
+Thonny cannot connect, the board is probably still in BOOTSEL mode: unplug
+and replug without holding the button, then **Stop/Restart** (the red
+button) to reconnect.
+
+### Three Thonny facts that will save you confusion
+
+- **Connecting interrupts the running program.** Thonny sends a Ctrl-C when
+  it attaches, so `main.py` stops. To run the robot normally again, press
+  **Ctrl-D** in the Shell (soft reboot) or the **Stop/Restart** button —
+  either re-runs `main.py` from the top.
+- **Thonny holds the serial port exclusively.** Nothing else can read it
+  while Thonny is connected. This does not affect the PC driver station,
+  which talks over WiFi, but it does mean you cannot have two Thonnys or a
+  separate terminal on the port.
+- **F5 runs a local file on the board without saving it to flash.** Useful
+  for trying something, and a trap if you forget: the change disappears on
+  reboot unless you upload it.
+
+### ⚠ The STOP button is NOT a kill switch for motors
+
+Pressing **Stop/Restart** or Ctrl-C halts Python. It does **not** stop the
+motors: PWM is a hardware peripheral, so each channel keeps outputting its
+last duty cycle after the code that set it has stopped. `HW_WDT_ENABLED` is
+`False` in `constants.py`, so the hardware watchdog will not rescue you
+either.
+
+**Pulling power is the only real kill switch.** Keep the battery lead or the
+USB cable where you can grab it whenever wheels are spinning.
 
 ---
 
@@ -81,11 +130,12 @@ unplug and replug without holding the button.
 `pico/constants.py` imports credentials from `secrets.py`, which is
 gitignored so they never end up in the repo.
 
-```bash
-cd pico
-cp secrets.example.py secrets.py
-# edit secrets.py: WIFI_SSID and WIFI_PASSWORD
-```
+On your computer, copy `pico/secrets.example.py` to `pico/secrets.py` and
+fill in `WIFI_SSID` and `WIFI_PASSWORD`. In Thonny: open
+`secrets.example.py` from the top (computer) pane, **File → Save as…**,
+name it `secrets.py`, edit the two values.
+
+It gets uploaded to the board along with everything else in §3.
 
 Two things about phone hotspots specifically:
 
@@ -97,65 +147,56 @@ Two things about phone hotspots specifically:
 
 ---
 
-## 3. Copy the firmware to the Pico
+## 3. Upload the firmware to the Pico
 
-`main.py` runs automatically at boot, so copying it is the deployment
-step — there is no separate "install".
+`main.py` runs automatically at boot, so uploading it *is* the deployment
+step — there is no separate install.
 
-```bash
-# from the repo root
-mpremote connect COM5 fs cp -r pico/. :
+**The board's filesystem must mirror `pico/` exactly**, with the same
+subdirectory names. The imports depend on it: `from comms import protocol`
+needs a real `comms/` directory on the board.
+
+In Thonny, with **View → Files** open:
+
+1. In the **top (computer) pane**, navigate into `pico/`.
+2. Select everything — the loose `.py` files *and* the `comms`,
+   `command_based`, `subsystems`, `commands` and `hal` folders.
+3. Right-click → **Upload to /**.
+
+Thonny recreates the folders on the board as it copies. If your version
+only uploads loose files and skips directories, do it the long way: in the
+**Raspberry Pi Pico** pane, right-click → **New directory…** for each of
+`comms`, `command_based`, `subsystems`, `commands`, `hal`, then open each
+local folder and upload its contents into the matching one.
+
+What should end up on the board:
+
+```
+main.py  constants.py  clock.py  control_state.py  robot_container.py
+telemetry.py  secrets.py
+comms/          protocol.py  link.py  watchdog.py
+command_based/  command.py  subsystem.py  scheduler.py
+subsystems/     drivetrain.py
+commands/       drive_command.py
+hal/            motor.py  tb6612.py  mag3110.py
 ```
 
-If your `mpremote` is older and rejects `-r`, create the directories and
-copy explicitly:
+Check it by eye in the Pico pane — and make sure **`secrets.py` is there**,
+since a missing one leaves `constants.py` falling back to `CHANGE_ME` and
+the WiFi never associates.
 
-```bash
-mpremote connect COM5 fs mkdir :comms
-mpremote connect COM5 fs mkdir :command_based
-mpremote connect COM5 fs mkdir :hal
-mpremote connect COM5 fs cp pico/*.py :
-mpremote connect COM5 fs cp pico/comms/*.py :comms/
-mpremote connect COM5 fs cp pico/command_based/*.py :command_based/
-mpremote connect COM5 fs cp pico/hal/*.py :hal/
-```
+Two upload habits worth keeping:
 
-Check what landed:
-
-```bash
-mpremote connect COM5 fs ls
-mpremote connect COM5 fs ls :comms
-```
+- **Upload the file you edited, not the whole tree**, once you are iterating.
+  Right-click the single file → Upload to /. Faster, and it avoids
+  accidentally reverting something you changed on the board.
+- **`__init__.py` files matter.** If a package folder has one in `pico/`, it
+  needs to be on the board too, or the import fails.
 
 ### Watch it boot
 
-```bash
-mpremote connect COM5 repl
-```
-
-Press **Ctrl-D** to soft-reboot. Expected output, roughly:
-
-```
-[       0] INFO  boot: dwarfrc-pico proto=1
-[       1] WARN  PWM slice 1A claimed by both right.pwm_a (GP2) and left.pwm_a (GP18) - duty cycles are locked together
-[       2] INFO  hw wdt armed 1500ms
-[       5] INFO  wifi connecting to your-hotspot
-[    2140] INFO  wifi up ip=192.168.43.112 bcast=192.168.43.255
-[    2141] WARN  link stale (250ms) - failsafe, motors zeroed
-```
-
-That last line is correct and expected: the PC is not running yet, so the
-link is stale, so the failsafe is holding outputs at zero. **Write down
-the IP** — you may need it for the manual override in step 6.
-
-A note on the REPL: the hardware watchdog is armed at boot with a 1500ms
-timeout and cannot be disabled once started on RP2. If you drop to the
-REPL and stop the main loop, the board will reset itself after ~1.5s.
-That is the watchdog doing its job. To poke around interactively, set
-`HW_WDT_ENABLED = False` in `constants.py`, re-copy, and remember to set
-it back.
-
----
+Press **Ctrl-D** in the Shell (soft reboot). `main.py` restarts and its
+output appears in the Shell.
 
 ## 4. Set up the PC driver station
 
@@ -384,8 +425,11 @@ for 1500ms. Either the control loop is genuinely hanging, or you stopped
 it at the REPL. See the note in step 3.
 
 **`ImportError: no module named 'comms'` on the Pico.**
-The directories did not copy. Run `mpremote connect COM5 fs ls :comms`
-and re-copy the tree.
+The directories did not upload. Look in Thonny's **Raspberry Pi Pico** pane:
+if `comms/` is missing, or is there but empty, re-upload per §3 — creating
+the directory manually first if Thonny skipped it. A loose `protocol.py`
+sitting in the board's root instead of inside `comms/` produces exactly
+this error.
 
 ---
 
@@ -397,14 +441,18 @@ work outward from the pin and stop as soon as a step fails.
 `tools/motor_bench.py` drives one channel directly — no scheduler, no
 watchdog, no inversion, no speed matching:
 
-```bash
-mpremote connect COM5 fs cp tools/motor_bench.py :
-mpremote connect COM5 repl
->>> import motor_bench as mb
->>> mb.pins()                     # confirm the pin map matches the wiring
->>> mb.levels('back_right')       # steps IN1/IN2, PWM off, 6s per state
->>> mb.spin('back_right')         # full duty both directions
+Upload `tools/motor_bench.py` to the board in Thonny (right-click →
+**Upload to /**), then in the **Shell**:
+
+```python
+import motor_bench as mb
+mb.pins()                     # confirm the pin map matches the wiring
+mb.levels('back_right')       # steps IN1/IN2, PWM off, 6s per state
+mb.spin('back_right')         # full duty both directions
 ```
+
+`mb.spin()` turns a wheel. Robot on blocks, and remember Ctrl-C stops the
+*script*, not the PWM — pull power if it misbehaves.
 
 ### Step 1 — does the Pico toggle both IN pins?
 
@@ -498,18 +546,29 @@ the new constants did not reach the Pico.
 
 ---
 
-## 8. Everyday commands
+## 8. Everyday workflow
+
+Pico side, all in Thonny:
+
+| Task | How |
+|---|---|
+| Redeploy after an edit | Right-click the changed file in the computer pane → **Upload to /**, then **Ctrl-D** in the Shell |
+| Watch robot output | The **Shell** pane is the serial console. Ctrl-D restarts `main.py` |
+| Restart the robot code | **Ctrl-D** (soft reboot) or the **Stop/Restart** button |
+| Interrupt a running program | **Ctrl-C** in the Shell — remember this does **not** stop motors |
+| Try code without deploying | Open the local file, press **F5**. Runs in RAM; gone on reboot |
+| Stop the motors | **Pull power.** Nothing in software is a guaranteed stop |
+
+PC side, in a terminal:
 
 ```bash
-# redeploy firmware after an edit
-mpremote connect COM5 fs cp -r pico/. : && mpremote connect COM5 reset
-
-# watch robot serial output
-mpremote connect COM5 repl
-
 # run the driver station
 cd pc && python app.py
 
 # reload bindings.json without restarting the app
 # (Ctrl+R in the app window)
 ```
+
+Note the division: the Pico is managed entirely through Thonny, the driver
+station is a normal Python app on your PC. The two talk over WiFi, so
+Thonny holding the serial port does not interfere with the driver station.

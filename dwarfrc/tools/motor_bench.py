@@ -7,8 +7,7 @@ states, so a multimeter can answer "is this software or hardware".
 
 Copy to the Pico alongside the firmware and drive it from the REPL:
 
-    mpremote connect COM5 fs cp tools/motor_bench.py :
-    mpremote connect COM5 repl
+    In Thonny: right-click this file -> Upload to /, then in the Shell:
 
     >>> import motor_bench as mb
     >>> mb.pins()                 # what is wired where

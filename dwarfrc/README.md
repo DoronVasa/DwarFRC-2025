@@ -10,29 +10,46 @@ to be useful.
    robot is and what it's for.
 2. `docs/ARCHITECTURE.md` — the system design: protocol, libraries,
    telemetry schema, failsafe behavior. Reviewed and accepted; §10 lists
-   deviations made during implementation and §11 an open hardware issue.
-   Check its "Status" line at the top before assuming it's final.
+   deviations made during implementation, §13 a postmortem worth reading
+   before debugging any motor, §14 what the rewire still needs in
+   firmware. Check its "Status" line at the top before assuming it's final.
 3. `ROADMAP.md` — what's built, what's next, what's explicitly deferred.
    Check this before proposing new work — it may already be scoped or
    deliberately out of scope.
-4. `docs/hardware/pinout.csv` — the raw pin-level source of truth, and
-   the ONLY place to get a pin number from. Rev 2026-09. It leads with
-   **physical** pin numbers because a wire on a GND pin is what caused
-   the §13 bug. Never trust a pin number remembered from a summary table.
+4. `docs/hardware/pinout.csv` — the as-built connection map and the ONLY
+   place to get a pin number from. Rev 2026-10. Bare "what connects to
+   what", nothing else; it leads with **physical** pin numbers because a
+   wire on a GND pin is what caused the §13 bug. Never trust a pin number
+   remembered from a summary table.
+   - `docs/hardware/harness_build_guide.csv` is its long form — resistor
+     values, power rails, chip support pins, the reasoning, and the
+     as-built solder order. Read it when you need *why*, or when you are
+     putting iron to the robot. The two files are kept in agreement.
 5. `docs/SETUP.md` — only if you are actually bringing hardware up:
    flashing, deploying, running, smoke test, troubleshooting.
+6. `docs/FIRST_POWERUP.md` — the pre-flight check, passed 2026-10. Worth
+   reading for its postmortem on measuring resistance across assembled
+   electronics, which cost an afternoon and a de-soldered 3V3 line.
 
 ## Current state (read this first)
 
-Phases 1-2 are **working on the real robot**: driver station, UDP link,
-watchdog failsafe, and a field-oriented mecanum drivetrain.
+**The robot is fully built and has been powered on successfully.**
+Mechanical and electrical are COMPLETE as of 2026-10, the harness matches
+`docs/hardware/pinout.csv` rev 2026-10, and `docs/FIRST_POWERUP.md` passed:
+rails correct, nothing shorted, nothing hot, it stays DISABLED, and the I2C
+bus answers on all three addresses (MAG3110 0x0E, MCP23017 0x20, INA226
+0x40). **What remains is software and testing — every problem from here is a
+software problem.**
 
-The robot is now being **rewired to pinout rev 2026-09**, which adds an
-intake, straightinator, elevator, roller gripper arm and status LEDs. The
-firmware in `pico/` still matches the OLD wiring. Phase 3 in `ROADMAP.md`
-is the work to catch it up — start there.
+Phases 1-2 (driver station, UDP link, watchdog failsafe, field-oriented
+mecanum drivetrain) worked on the robot's *previous* harness. The rewire
+added an intake, straightinator, elevator, roller gripper arm, two status
+RGB LEDs and an RSL — and **the firmware in `pico/` has not caught up**.
+`constants.py` still holds the old pin numbers, so the drivetrain will
+not work correctly until Phase 3 lands. Phase 3 in `ROADMAP.md` is that
+work, in dependency order. Start there.
 
-Two things a new agent should not re-derive:
+Four things a new agent should not re-derive:
 
 - The component list needs 36 GPIO and the Pico 2 W has 26. The 14 motor
   direction pins therefore live on an **MCP23017 I2C expander**, leaving
@@ -41,6 +58,11 @@ Two things a new agent should not re-derive:
 - A motor that drove one way and read 0V the other cost a long debug and
   two needlessly replaced TB6612s. It was a wire on a **GND pin**. Read
   `ARCHITECTURE.md` §13 before debugging any motor channel.
+- **Both RGB LEDs are common anode, so every LED leg is ACTIVE LOW** —
+  duties invert, and `duty_u16(0)` means *full brightness*, not off. The
+  RSL is a discrete LED and stays active high. Drive the six LED pins
+  high early in boot or they blaze on. See the LED section of
+  `harness_build_guide.csv`.
 - **There are two power rails, split per device.** The drivetrain drivers'
   VM and the two elevator servos run from the 2S pack directly; the Pico,
   the mechanism drivers' VM and the arm servo run from the 5V BEC. The
@@ -75,8 +97,9 @@ inventing a new one.
   `pico/subsystems/`, commands in `pico/commands/`, hardware drivers in
   `pico/hal/`; `command_based/` holds the framework base classes only and
   should not accumulate robot-specific code.
-- Check `ROADMAP.md` before adding a mechanism. The drivetrain exists as
-  of Phase 2; nothing else does, and no manipulator hardware is built.
+- Check `ROADMAP.md` before adding a mechanism. All the hardware now
+  exists, but the only mechanism with *code* is the drivetrain — and that
+  code is still written against the pre-rewire harness.
 - **Don't "simplify" the speed-matching layer**, even though it is
   currently a no-op. All four corners are 500 RPM now, so every scale is
   1.0 — but the first drivetrain had 330 vs 120 RPM gearboxes and a
@@ -87,15 +110,14 @@ inventing a new one.
 
 ## Repo layout
 
-Phase 1 is built. No motor has been driven yet — there is still no
-concrete motor driver.
-
 ```
 docs/
   PROJECT_CONTEXT.md      # hardware, goals, constraints
   ARCHITECTURE.md          # protocol, libraries, schema, failsafe design
   SETUP.md                  # flashing, deploying, smoke test, troubleshooting
-  hardware/pinout.csv        # raw pin-level source of truth
+  FIRST_POWERUP.md           # pre-flight check (passed 2026-10) + its postmortem
+  hardware/pinout.csv         # as-built connection map: source of truth for pins
+  hardware/harness_build_guide.csv  # the long form: resistors, rails, reasoning
 ROADMAP.md                     # status + next tasks
 README.md                       # this file
 
@@ -127,18 +149,28 @@ pc/                      # PySide6 driver station
 | To change... | Edit |
 |---|---|
 | a pin, rate, or timeout | `pico/constants.py` — nowhere else |
-| what a pin is physically wired to | `docs/hardware/pinout.csv` |
+| what a pin is physically wired to | `docs/hardware/pinout.csv` (detail: `harness_build_guide.csv`) |
+| how to get code onto the Pico | Thonny — `docs/SETUP.md` §3 and §8 |
 | which button does what | `pc/input/bindings.json` — no firmware change |
 | stick feel (deadband, curve, scale) | `pc/input/bindings.json` |
 | what a logical action does | `pico/robot_container.py` |
 | a message field | all three: both `protocol.py` files and `ARCHITECTURE.md` §8 |
 | a mechanism | `pico/subsystems/` + `pico/commands/` — never `comms/` |
 | motor gearing / speed matching | `constants.MOTOR_FREE_RPM`, `SPEED_MATCH_ENABLED` — rail-dependent, re-measure after a rail change |
-| which rail a load runs on | `docs/hardware/pinout.csv` § POWER — wiring, not code |
+| which rail a load runs on | `docs/hardware/harness_build_guide.csv` § POWER — wiring, not code |
 | heading sign or calibration | `constants.MAG_*` |
 
 ## Conventions
 
+- **Pico-side work is done in [Thonny](https://thonny.org)** — editing,
+  uploading, the REPL and firmware flashing. No `mpremote`, no `rshell`, no
+  command-line deploy. `docs/SETUP.md` §1 has the setup and the three
+  Thonny behaviours that cause confusion; §8 is the everyday workflow. When
+  writing instructions for this project, write them as Thonny actions.
+  The PC driver station is a normal Python app and is unaffected.
+- **Thonny's Stop button is not a motor kill switch.** It halts Python, but
+  PWM is hardware and holds its last duty, and `HW_WDT_ENABLED` is `False`.
+  Pulling power is the only guaranteed stop.
 - Pico-side pins/IDs/gains/timeouts live in `pico/constants.py` only —
   no magic numbers scattered through mechanism code.
 - Protocol messages are newline-delimited JSON; message kinds are
