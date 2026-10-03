@@ -313,8 +313,10 @@ INA226 A0 A1,,,i2c-sensor,,"Both to GND -> address 0x40"
 #      and the INA226 shunt -> elevator servos.
 #   7. Motors to the driver outputs, then sensors (encoder, LDR).
 #   8. LEDs: six resistors for the two RGBs (one per leg), 220R for the RSL.
-# Nothing has been powered on yet. docs/FIRST_POWERUP.md is the pre-flight
-# check; do that before applying power for the first time.
+# Powered on successfully 2026-10 - docs/FIRST_POWERUP.md parts 1, 3 and 4 all
+# clean, and i2c.scan() returns 0x0E / 0x20 / 0x40. Read that file's postmortem
+# before doing resistance checks on this board: a 3V3 rail reading tens of ohms
+# is NORMAL here (semiconductors, not a bridge) and chasing it cost an evening.
 # ============================================================================
 # *** GND WARNING - THIS IS THE BUG THAT COST A WHOLE DEBUG SESSION ***
 # Physical pins 3, 8, 13, 18, 23, 28, 33 and 38 are GROUND. They are not

@@ -7,10 +7,11 @@ goals, and constraints — read it before making architecture decisions.
 
 ## Hardware
 
-Rev 2026-10, **AS BUILT**: mechanical assembly and all soldering are
-complete. The robot has not been powered on yet
-(`docs/FIRST_POWERUP.md`). **`docs/hardware/pinout.csv` is the source of
-truth for pin numbers** — this section is a summary and can drift;
+Rev 2026-10, **AS BUILT AND POWERED**: mechanical assembly and all
+soldering are complete, and first power-up passed
+(`docs/FIRST_POWERUP.md`) — rails correct, nothing shorted, and all three
+I2C devices answering. **`docs/hardware/pinout.csv` is the source of truth
+for pin numbers** — this section is a summary and can drift;
 `harness_build_guide.csv` is the long form with rails and resistors.
 
 - Footprint: 4.66in x 5.33in, roughly 1kg.
@@ -247,6 +248,18 @@ Two consequences worth knowing before wiring:
 
 - No autonomous logic, ever. This is permanent, not a current limitation.
 - No mechanism code written speculatively ahead of the hardware existing.
+
+## Toolchain
+
+- **Pico side: [Thonny](https://thonny.org)**, for everything — editing,
+  uploading, the REPL and flashing MicroPython. There is no command-line
+  deploy path for this project; `docs/SETUP.md` §1 and §8 are written as
+  Thonny actions and instructions for this robot should be too.
+- **PC side: a normal Python environment** running `pc/app.py` (PySide6 +
+  pygame). Unaffected by Thonny holding the Pico's serial port, since the
+  two sides talk over WiFi.
+- **Host-side tests** in `tools/` run under CPython on the PC, not on the
+  Pico — `mp_stubs.py` shims the MicroPython modules.
 
 ## Working agreement
 

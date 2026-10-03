@@ -1,10 +1,9 @@
 # Architecture
 
 Status: **Phases 1-2 implemented and working, but on the robot's PREVIOUS
-harness. The rewire is finished (rev 2026-10, as built) and the firmware in
-`pico/` has not caught up** — §14 lists what must change, and `ROADMAP.md`
-Phase 3 is that work in order. The robot has not been powered on since the
-rewire; see `docs/FIRST_POWERUP.md`. The
+harness. The rewire is finished (rev 2026-10, as built, and first power-up
+passed) and the firmware in `pico/` has not caught up** — §14 lists what
+must change, and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
 left to drift — see `ROADMAP.md` for what's built vs. planned.

@@ -27,18 +27,19 @@ to be useful.
      putting iron to the robot. The two files are kept in agreement.
 5. `docs/SETUP.md` — only if you are actually bringing hardware up:
    flashing, deploying, running, smoke test, troubleshooting.
-6. `docs/FIRST_POWERUP.md` — the pre-flight check. The robot has never
-   been powered on; do this list before it is.
+6. `docs/FIRST_POWERUP.md` — the pre-flight check, passed 2026-10. Worth
+   reading for its postmortem on measuring resistance across assembled
+   electronics, which cost an afternoon and a de-soldered 3V3 line.
 
 ## Current state (read this first)
 
-**The robot is fully built. Mechanical and electrical are COMPLETE as of
-2026-10 — all soldering is done and the harness matches
-`docs/hardware/pinout.csv` rev 2026-10. What remains is software and
-testing.**
-
-It has **never been powered on**. `docs/FIRST_POWERUP.md` is the
-pre-flight check and comes before anything else touches it.
+**The robot is fully built and has been powered on successfully.**
+Mechanical and electrical are COMPLETE as of 2026-10, the harness matches
+`docs/hardware/pinout.csv` rev 2026-10, and `docs/FIRST_POWERUP.md` passed:
+rails correct, nothing shorted, nothing hot, it stays DISABLED, and the I2C
+bus answers on all three addresses (MAG3110 0x0E, MCP23017 0x20, INA226
+0x40). **What remains is software and testing — every problem from here is a
+software problem.**
 
 Phases 1-2 (driver station, UDP link, watchdog failsafe, field-oriented
 mecanum drivetrain) worked on the robot's *previous* harness. The rewire
@@ -114,7 +115,7 @@ docs/
   PROJECT_CONTEXT.md      # hardware, goals, constraints
   ARCHITECTURE.md          # protocol, libraries, schema, failsafe design
   SETUP.md                  # flashing, deploying, smoke test, troubleshooting
-  FIRST_POWERUP.md           # pre-flight check - the robot has never been on
+  FIRST_POWERUP.md           # pre-flight check (passed 2026-10) + its postmortem
   hardware/pinout.csv         # as-built connection map: source of truth for pins
   hardware/harness_build_guide.csv  # the long form: resistors, rails, reasoning
 ROADMAP.md                     # status + next tasks
@@ -149,6 +150,7 @@ pc/                      # PySide6 driver station
 |---|---|
 | a pin, rate, or timeout | `pico/constants.py` — nowhere else |
 | what a pin is physically wired to | `docs/hardware/pinout.csv` (detail: `harness_build_guide.csv`) |
+| how to get code onto the Pico | Thonny — `docs/SETUP.md` §3 and §8 |
 | which button does what | `pc/input/bindings.json` — no firmware change |
 | stick feel (deadband, curve, scale) | `pc/input/bindings.json` |
 | what a logical action does | `pico/robot_container.py` |
@@ -160,6 +162,15 @@ pc/                      # PySide6 driver station
 
 ## Conventions
 
+- **Pico-side work is done in [Thonny](https://thonny.org)** — editing,
+  uploading, the REPL and firmware flashing. No `mpremote`, no `rshell`, no
+  command-line deploy. `docs/SETUP.md` §1 has the setup and the three
+  Thonny behaviours that cause confusion; §8 is the everyday workflow. When
+  writing instructions for this project, write them as Thonny actions.
+  The PC driver station is a normal Python app and is unaffected.
+- **Thonny's Stop button is not a motor kill switch.** It halts Python, but
+  PWM is hardware and holds its last duty, and `HW_WDT_ENABLED` is `False`.
+  Pulling power is the only guaranteed stop.
 - Pico-side pins/IDs/gains/timeouts live in `pico/constants.py` only —
   no magic numbers scattered through mechanism code.
 - Protocol messages are newline-delimited JSON; message kinds are

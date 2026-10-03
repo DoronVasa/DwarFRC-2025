@@ -1,6 +1,6 @@
 # Roadmap
 
-## Status: ROBOT FULLY BUILT (2026-10). Software and testing is all that is left.
+## Status: BUILT AND POWERED ON (2026-10). Software and testing is all that is left.
 
 The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
@@ -10,8 +10,13 @@ real robot. Bring-up step 1 (wheel directions) is done — the motor that
 the harness matches `docs/hardware/pinout.csv` rev 2026-10 — intake,
 straightinator, elevator, gripper arm, two RGB status LEDs and the RSL.
 
-**It has never been powered on.** `docs/FIRST_POWERUP.md` is the
-pre-flight check and comes first.
+**First power-up passed, 2026-10.** `docs/FIRST_POWERUP.md` parts 1, 3 and
+4 are all clean: rails correct, nothing shorted, nothing hot, stays
+DISABLED, and `i2c.scan()` returns all three devices — so the MCP23017
+expander, MAG3110 and INA226 are alive and addressable. Nothing physical is
+blocking any of the work below.
+
+Pico software is managed in **Thonny** (`docs/SETUP.md` §1).
 
 Everything remaining is software. The firmware in `pico/` still matches
 the OLD harness: `constants.py` holds the pre-rewire pin numbers, so even
@@ -138,9 +143,8 @@ on magnitude instead of elapsed time, and the Qt always-on-top flag name.
 The hardware is done, so nothing here is blocked on anything physical.
 Do them in order; each depends on the one before.
 
-- [ ] **Run `docs/FIRST_POWERUP.md` first.** Everything below assumes the
-      robot has been powered once without incident and the I2C bus scans
-      all three devices.
+- [x] **`docs/FIRST_POWERUP.md` — done, 2026-10.** Powered without
+      incident and the I2C bus scans all three devices.
 
 - [ ] **Rebuild `constants.py` from `pinout.csv` (rev 2026-10).** Every
       motor PWM pin moved; drivetrain PWM is now GP2/GP3/GP4/GP5. The file

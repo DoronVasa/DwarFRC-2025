@@ -18,7 +18,8 @@ or speed matching, so a multimeter can separate software faults from
 wiring faults. See `docs/SETUP.md` §7b.
 
 ```bash
-mpremote connect COM5 fs cp tools/motor_bench.py :
-mpremote connect COM5 repl
+# In Thonny: right-click motor_bench.py -> Upload to /
+# then, in the Shell:
+#   import motor_bench as mb
 >>> import motor_bench as mb; mb.pins()
 ```
