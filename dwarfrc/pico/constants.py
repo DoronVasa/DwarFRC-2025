@@ -308,9 +308,9 @@ STRAIGHTINATOR_SPEED = 1.0
 # The moment the cradle flags a coral, both run backwards for this long -
 # so if two coral came in at once, the first stays in the cradle and the
 # second is spat back out. R2 cannot interrupt it.
-PICKUP_REVERSE_MS = 1000
+PICKUP_REVERSE_MS = 250
 PICKUP_REVERSE_INTAKE_SPEED = 0.4
-PICKUP_REVERSE_STRAIGHTINATOR_SPEED = 1.0
+PICKUP_REVERSE_STRAIGHTINATOR_SPEED = 0.2
 
 # R1 held: manual unjam, both backwards. Separate from the pickup reverse
 # on purpose. Starting values only - nobody has tuned these yet.
@@ -325,7 +325,7 @@ UNJAM_STRAIGHTINATOR_SPEED = 1.0
 # Higher reading = brighter (LDR to 3V3, 10k to GND, junction on GP26).
 #
 # The two knobs that define the "spike":
-CRADLE_DROP_FRACTION = 0.5       # how far below ambient: 0.5 = half as bright
+CRADLE_DROP_FRACTION = 0.7       # how far below ambient: 0.5 = half as bright
 CRADLE_DROP_MS = 100             # ...and for how long, continuously
 #
 # Tuning for the baseline itself - leave these alone unless the plot says
@@ -380,8 +380,8 @@ ONBOARD_LED_PIN = "LED"
 # 2026-10, see ARCHITECTURE.md section 17). These are a 1 Hz placeholder:
 # film a real RSL, count frames for ten blinks, and put the numbers here.
 # Each enable starts with an OFF phase, so enabling is visible at once.
-RSL_ON_MS = 500
-RSL_OFF_MS = 500
+RSL_ON_MS = 200
+RSL_OFF_MS = 200
 
 # Unclaimed, for reference only: GP11, GP21, GP27. None of them can carry
 # an independent PWM (see PROJECT_CONTEXT "PWM slice allocation").
