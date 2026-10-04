@@ -1,6 +1,6 @@
 # Roadmap
 
-## Status: BUILT, DRIVETRAIN WORKING on the new harness (2026-10b). Mechanisms next.
+## Status: BUILT. Drivetrain and coral path working; the scoring end written, not yet run (2026-10).
 
 The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
@@ -22,9 +22,10 @@ Everything remaining is software. **The drivetrain works on the new
 harness (2026-10b):** driven from the driver station, all four wheels
 respond proportionally and in the right direction. `constants.py` holds the
 rev 2026-10b pin map and the direction pins run through the MCP23017.
-Everything else on the robot (intake, straightinator, cradle, elevator,
-arm, gripper, LEDs, RSL, INA226) has pins in `constants.py` but no code
-yet. The order for it is set below: three steps, mechanisms first.
+**Step 1 of the mechanisms (coral path, state machine, RSL) works on the
+robot**; **step 2 (elevator, arm, gripper, routines) is written and
+host-tested** and waits for its bring-up (`docs/SETUP.md` §6d). Only the
+RGB status LEDs (step 3) have no code yet.
 
 ## Resolved before implementation
 
@@ -199,24 +200,29 @@ theirs, not inferred from the hardware.
 
 **Step 1 — Intake, Straightinator, Coral Cradle, plus the RSL and the
 state machine.** The RSL was pulled forward from step 3 at the human's
-request (2026-10). **Written and host-tested, not yet run on the robot.**
-Design in `ARCHITECTURE.md` §17; bring-up in `docs/SETUP.md` §6c.
+request (2026-10). **Works on the robot (2026-10)** - "the changes work
+perfectly" - with a first round of tuning done. Design in
+`ARCHITECTURE.md` §17; bring-up in `docs/SETUP.md` §6c. On the robot the
+human moved intake / unjam from R2 / R1 to **L2 / L1** (muscle memory),
+and tuned the speeds, the reverse and the cradle in `constants.py`; the
+items below say what was first built.
 
 - [x] **`constants.MOTORS` split** into `DRIVE_MOTORS` and
       `MECHANISM_MOTORS`; `build_mechanism_motors()` builds the latter.
       `MOTOR_FREE_RPM` / `MOTOR_MIN_DUTY` / `MOTOR_INVERTED` stay
       drivetrain-only; mechanisms invert via `MECHANISM_INVERTED`.
 - [x] **Intake + straightinator** — one subsystem, because they always
-      run together. R2 held intakes (intake 0.2, straightinator 1.0), but
-      only while the robot is EMPTY. R1 held unjams (both reverse, own
-      speeds). All speeds and inversions in `constants.py`.
+      run together. L2 held intakes (first built as R2, intake 0.2,
+      straightinator 1.0), but only while the robot is EMPTY. L1 held
+      unjams (both reverse, own speeds). All speeds and inversions in
+      `constants.py`.
 - [x] **Coral cradle** — the photoresistor flags a coral by a sudden
       *drop* against running ambient light, not a fixed threshold (no LED
       lights the cradle). The two knobs: `CRADLE_DROP_FRACTION` (how far)
       and `CRADLE_DROP_MS` (how long).
 - [x] **Pickup reverse** — on every coral flag, both run backwards for
-      `PICKUP_REVERSE_MS` (1 s; straightinator 1.0, intake 0.2), to spit
-      out a second coral. R2 cannot interrupt it.
+      `PICKUP_REVERSE_MS` (first 1 s, now 250 ms), to spit out a second
+      coral. L2 cannot interrupt it.
 - [x] **State machine, 7 states** — EMPTY, HANDOFF, CORAL_IN_GRIPPER,
       L1-L4. HANDOFF was added to the human's six after discussion: the
       cradle flags a coral once and the gripper has no sensor, so only a
@@ -226,37 +232,68 @@ Design in `ARCHITECTURE.md` §17; bring-up in `docs/SETUP.md` §6c.
 - [x] **RSL** — solid when disabled, blinking when enabled, driven from
       the failsafe's effective state; the Pico's onboard LED is its exact
       twin.
-- [x] Logical actions in `bindings.json` (R2 `intake_coral`, R1
+- [x] Logical actions in `bindings.json` (L2 `intake_coral`, L1
       `unjam_coral`, D-pad down `reset_state`) and the driver station's
       state grid and cradle plot.
 
 On the robot, still to do (`docs/SETUP.md` §6c):
 
-- [ ] Directions: `MECHANISM_INVERTED` for both motors (unverified).
-- [ ] Tune the cradle in the real room: `CRADLE_DROP_FRACTION`,
-      `CRADLE_DROP_MS` (starting values 0.5 / 100 ms).
+- [x] Directions: `MECHANISM_INVERTED` for both motors (the intake is
+      inverted).
+- [x] First round of cradle tuning in the real room
+      (`CRADLE_DROP_FRACTION` 0.7, `CRADLE_DROP_MS` 100 ms).
 - [ ] Tune `UNJAM_*` speeds (starting values copied from the pickup
       reverse - nobody chose them yet).
-- [ ] Measure a real FRC RSL and set `RSL_ON_MS` / `RSL_OFF_MS` (1 Hz
-      placeholder - FRC publishes no rate, see `ARCHITECTURE.md` §17).
+- [ ] RSL rate: `RSL_ON_MS` / `RSL_OFF_MS` are 200 / 200 since the
+      2026-10 tuning commit (was a 1 Hz placeholder) - confirm, or measure
+      a real FRC RSL (FRC publishes no rate, `ARCHITECTURE.md` §17).
 
 **Step 2 — Elevator, Arm, Gripper.** The scoring end, and the step with
-all the new hardware support.
+all the new hardware support. Specified by the human in writing
+(2026-10, with their Arduino bench sketch `Pose_Playback.ino` as the
+starting point). **Written and host-tested, not yet run on the robot.**
+Design in `ARCHITECTURE.md` §18; bring-up in `docs/SETUP.md` §6d.
 
-- [ ] **Servo HAL.** Two kinds, and they should not share a class: the
-      elevator's TK320MGs are continuous-rotation (take a *speed*), the
-      arm's 9g is positional (takes an *angle*).
-- [ ] **Elevator encoder** reading (quadrature on GP18/GP20).
-- [ ] **INA226** driver: elevator servo current for the travel limits,
-      and pack voltage into telemetry (replaces the never-wired battery
-      divider; `BATTERY_ADC_PIN` can go).
-- [ ] **Elevator** subsystem — encoder for position, current for
-      contact, and losing I2C must mean "elevator disabled", never "limits
-      never trip" (`ARCHITECTURE.md` §14 item 7).
-- [ ] **Arm** (angle servo) and **Gripper** roller (GRIPPER TB6612 A).
-- [ ] **The handoff routine** — HANDOFF -> CORAL_IN_GRIPPER, restarted if
-      the robot is re-enabled in HANDOFF — and the L1-L4 transitions.
-      Behaviour to be described by the human first.
+- [x] **Servo HAL.** Two kinds that do not share a class: the elevator's
+      TK320MGs are continuous-rotation (a *speed*; a `Motor`, so every stop
+      path covers them), the arm's 9g is positional (an *angle*; limp
+      until its first command).
+- [x] **Elevator encoder** — hard-IRQ quadrature on GP18/GP20, decoded
+      exactly as the bench sketch did.
+- [x] **INA226** driver: elevator servo current (shunt volts over the
+      fitted resistor) for homing and the latch, and pack voltage as
+      `battery_v`.
+- [x] **Elevator** subsystem — the bench sketch's closed loop, current-
+      sensed homing, and a **safety latch**: a current spike, a lost
+      sensor, a failed homing or a routine timeout stops the scoring end
+      until the operator presses D-pad up (`ARCHITECTURE.md` §14 item 7).
+- [x] **Arm** (ramped, time-based arrival) and **Gripper** roller
+      (GRIPPER TB6612 A).
+- [x] **Homing** on every enable, after every score and on D-pad up -
+      arm first, then down to the current spike.
+- [x] **Routines as step tables** in `pico/routines.py`: one pose per
+      resting state, the handoff, a scoring routine per level.
+- [x] **Every state transition** (`ARCHITECTURE.md` §18 has the table)
+      and the controls: X / O / Square / Triangle for L1-L4 (again = back
+      to CORAL_IN_GRIPPER), R2 to score, D-pad up to home, the handoff
+      automatic after `HANDOFF_DELAY_MS`, field-oriented toggle moved to
+      R3.
+
+On the robot, still to do (`docs/SETUP.md` §6d):
+
+- [ ] Read the INA226's shunt resistor and set `INA226_SHUNT_OHMS`
+      (0.1 assumed, as on the bench).
+- [ ] Servo stop trim, directions (`ELEVATOR_SERVO_INVERTED`) and the
+      encoder's direction (`ELEVATOR_ENCODER_INVERTED`).
+- [ ] Tune homing (`HOMING_*`) and the latch (`SAFETY_CURRENT_*`) from
+      the current plot; measure the top of travel (`ELEVATOR_MAX_COUNTS`,
+      60 is a placeholder).
+- [ ] Gripper direction (`MECHANISM_INVERTED["gripper"]`).
+- [ ] Tune the poses (L1, L2 and L4 are placeholders), the handoff, and
+      the scoring routines (placeholders: they only spit the coral out).
+- [ ] Human to confirm the decisions in `ARCHITECTURE.md` §18 "Decided
+      where the spec was silent", and say how a preloaded coral should be
+      declared at match start.
 
 **Step 3 — Status LEDs.** (The RSL moved to step 1.)
 
@@ -276,12 +313,33 @@ and inversion; the drop detector against a coral, a flicker, a shallow
 dip, a room dimming over a minute, a wiggling coral and a dark room, with
 both knobs proven to come from `constants.py`; the state machine; and the
 whole robot driven through `main.Robot.control_tick` with real control
-frames - R2, R1 and D-pad down in every combination above, the pickup
+frames - L2, L1 and D-pad down in every combination above, the pickup
 reverse's length and speeds, detection ignored while disabled, the state
 surviving disable, and the RSL going solid the moment the failsafe trips
 while the PC still asks for ENABLED. Eight deliberate mutations of the
-rules (R2 able to cut the reverse short, R2 ignoring the state, the RSL
+rules (L2 able to cut the reverse short, L2 ignoring the state, the RSL
 following the PC's request, and so on) each make the suite fail.
+
+**Step 2 (`tools/test_elevator.py`).** Unit tests for the quadrature
+decoder (driven through its real interrupt handler), both servo kinds,
+the INA226 driver against a fake chip (current maths, clipping, the
+manufacturer check, retry backoff), the spike detector, the elevator's
+closed loop, homing and every fault, the arm's ramp and arrival, the
+gripper, the routine player and the pose/routine checks. Then the whole
+robot, driven by control frames against a **simulated elevator**: the
+servo pulses move a carriage between hard stops, the carriage turns the
+real decoder's pins, and a stalled servo draws current through the fake
+INA226 the real driver reads. Every transition in `ARCHITECTURE.md` §18
+runs end to end - enable homing, the handoff step by step, levels,
+double-press, retargeting, scoring and the homing after it, D-pad up from
+every kind of state, a jam, a lost sensor, over-travel, a homing timeout,
+disables and D-pad down in the middle of routines, a coral flagged during
+homing, a second coral. 35 deliberate mutations of the rules (the latch
+never tripping or tripping during homing, re-enable re-homing a fault,
+score allowed while moving, the handoff jumping its delay, the decoder
+table, a servo's inversion, ...) each make the suite fail. Re-running
+step 1's rules against it found one gap - a second coral flagged while
+one is in the gripper - now covered.
 
 **Items 1-2:**
 
@@ -370,9 +428,9 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
       `speed_scale` is 1.0 and the robot has its full top speed back.
 - [ ] Measure `WHEEL_DIAMETER_M`, `TRACK_WIDTH_M`, `WHEEL_BASE_M` — only
       needed for real odometry or m/s setpoints.
-- [ ] Battery telemetry: needs a divider on a free ADC pin
-      (`BATTERY_ADC_PIN` is `None`). VSYS/3 on GP29 is unusable while
-      WiFi is up on the Pico 2 W.
+- [x] ~~Battery telemetry.~~ **Done in step 2:** the INA226's VBUS taps
+      the pack directly, so no divider is needed (VSYS/3 on GP29 is
+      unusable while WiFi is up on the Pico 2 W anyway).
 - [ ] Heading-hold: hold an angle when the rotation stick is centred.
       Straightforward once heading is trusted, and would mask some of the
       current-dependent magnetic drift.

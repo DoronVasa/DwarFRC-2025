@@ -49,7 +49,7 @@ class Intake(Subsystem):
 
     # ------------------------------------------------------------ actions
     def take_in(self):
-        """R2: pull coral in at the INTAKE speeds."""
+        """L2: pull coral in at the INTAKE speeds."""
         self._run(fraction(constants.INTAKE_SPEED),
                   fraction(constants.STRAIGHTINATOR_SPEED), "intake")
 
@@ -58,6 +58,11 @@ class Intake(Subsystem):
         supplies the direction."""
         self._run(-fraction(intake_speed),
                   -fraction(straightinator_speed), mode)
+
+    def run(self, intake, straightinator, mode="routine"):
+        """Signed speeds, -1..1, + pulls coral in. For routines that drive
+        the coral path; the buttons use take_in() / push_out()."""
+        self._run(intake, straightinator, mode)
 
     def _run(self, intake, straightinator, mode):
         self.mode = mode

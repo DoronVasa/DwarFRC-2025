@@ -1,40 +1,51 @@
 """
-The robot's state machine: where the coral is, and (from step 2) where
-it is going.
+The robot's state machine: where the coral is, and where the scoring end
+(elevator + arm + gripper) should be.
 
-    EMPTY --cradle flags a coral--> HANDOFF --handoff done--> CORAL_IN_GRIPPER
-      ^                                                         |
-      |                                          L1 / L2 / L3 / L4 (step 2)
-      |                                                         |
-      +---- D-pad down: from ANY state, at any time ------------+
+    EMPTY --cradle flags a coral--> HANDOFF --handoff routine--> CORAL_IN_GRIPPER
+    CORAL_IN_GRIPPER --X / O / Square / Triangle--> L1 / L2 / L3 / L4
+    L1-L4 --another level's button--> that level
+    L1-L4 --its own button again--> CORAL_IN_GRIPPER
+    L1-L4 --score (R2), once at the pose--> scoring routine --> EMPTY --> home
+    any state --D-pad down--> EMPTY
+    any state --D-pad up--> home, then (see "Homing")
 
-Seven states, decided with the human (2026-10). The six they proposed -
-EMPTY, CORAL_IN_GRIPPER, L1-L4 - plus HANDOFF. HANDOFF is not a resting
-state: it means "a coral is in the cradle and the handoff to the gripper
-is pending or running". It exists because nothing else can remember that
-the coral is there: the cradle flags a coral once, on arrival, and the
-gripper has no sensor. If the handoff is interrupted - the robot disabled
-mid-routine, a grab that missed - this state is the only record left.
+Seven states, decided with the human (2026-10): their six plus HANDOFF,
+which means "a coral is in the cradle and the handoff is pending or
+running". The cradle flags a coral once and the gripper has no sensor, so
+if a handoff is interrupted - disabled mid-routine, a missed grab - this
+state is the only record that a coral is waiting.
 
-## What step 1 implements
+## Poses and routines
 
-- EMPTY -> HANDOFF when the cradle flags a coral. The pickup reverse runs
-  on EVERY flag, whatever the state, to spit out a possible second coral.
-- R2 intake is allowed only in EMPTY (can_intake()).
-- reset(): D-pad down, back to EMPTY from anywhere, cancelling anything
-  this machine started.
+Every resting state (all but HANDOFF) has a pose in pico/routines.py. A
+transition that needs nothing in between is just a move to the new pose;
+the handoff and the scoring transitions run routines. The state changes
+when the robot COMMITS to a transition - pressing L4 makes the state L4
+while the elevator is still climbing - and score waits until the pose is
+actually reached.
 
-HANDOFF -> CORAL_IN_GRIPPER and the L1-L4 transitions arrive with the
-gripper, arm and elevator in step 2, as does restarting the handoff when
-the robot is re-enabled in HANDOFF. Until then a flagged coral leaves the
-robot in HANDOFF, and D-pad down is how it gets back to EMPTY.
+## Homing
 
-The state survives disable on purpose: disabling the robot does not move
-the coral, so it must not change what the robot believes about it.
+The elevator re-homes on every enable, after every scoring routine, and on
+D-pad up (in any state). Afterwards: a robot holding a coral (CORAL_IN_
+GRIPPER, L1-L4) goes to CORAL_IN_GRIPPER; HANDOFF restarts the handoff;
+EMPTY stays EMPTY. Each lands in its pose.
+
+## The elevator fault
+
+A current spike, a lost current sensor, a homing that never finds the
+bottom or a move that times out stops the elevator and latches a fault
+(subsystems/elevator.py). While it is latched nothing on the scoring end
+moves and re-enabling does NOT re-home - only D-pad up clears it.
 """
 
+import constants
+import routines
 from clock import now_ms
 from commands.coral_commands import PickupReverseCommand
+from commands.elevator_commands import HomeCommand
+from commands.routine import Routine, RoutineCommand, Step
 
 EMPTY = "EMPTY"
 HANDOFF = "HANDOFF"
@@ -44,20 +55,29 @@ L2 = "L2"
 L3 = "L3"
 L4 = "L4"
 STATES = (EMPTY, HANDOFF, CORAL_IN_GRIPPER, L1, L2, L3, L4)
+LEVELS = (L1, L2, L3, L4)
+HOLDING = (CORAL_IN_GRIPPER,) + LEVELS      # a coral is in the gripper
 
 
 class RobotStateMachine:
-    def __init__(self, scheduler, intake, telemetry=None):
+    def __init__(self, scheduler, intake, elevator=None, arm=None,
+                 gripper=None, telemetry=None):
         self.scheduler = scheduler
+        self.intake = intake
+        self.elevator = elevator
+        self.arm = arm
+        self.gripper = gripper
         self._telemetry = telemetry
         self.state = EMPTY
         self.since_ms = now_ms()
         self.transitions = 0
+        self.enabled = False
 
         self.pickup_reverse = PickupReverseCommand(intake)
-        # Every command this machine starts. reset() cancels all of them,
-        # so EMPTY after a reset really means "nothing in progress".
-        self._owned = [self.pickup_reverse]
+        # The scoring-end command this machine started (routine, homing or
+        # pose move), or None. One at a time: starting one cancels the last.
+        self.active = None
+        self.handoff_at = None        # when a delayed handoff is due
 
     def _log(self, level, msg):
         if self._telemetry:
@@ -65,33 +85,212 @@ class RobotStateMachine:
 
     # ------------------------------------------------------------ queries
     def can_intake(self):
-        """R2 does nothing unless the robot is EMPTY: one coral at a time."""
+        """The intake button does nothing unless the robot is EMPTY."""
         return self.state == EMPTY
 
-    # ------------------------------------------------------------- events
-    def coral_detected(self):
+    def at_pose(self, now=None):
+        """Nothing in progress, and the elevator and arm are on target."""
+        return (self.active is None and self.elevator is not None
+                and self.elevator.at_target() and self.arm.at_target(now))
+
+    def _busy(self):
+        """A routine or homing is running (a plain pose move is not busy:
+        it can be retargeted)."""
+        return (self.active is not None
+                and not self.active.name.startswith("pose"))
+
+    # ------------------------------------------------------------- per tick
+    def on_tick(self, enabled, now=None):
+        """Called every tick by RobotContainer.poll()."""
+        now = now_ms() if now is None else now
+        if enabled and not self.enabled:
+            self.enabled = True
+            self._on_enable()
+        elif not enabled:
+            self.enabled = False
+        if enabled and self.handoff_at is not None and now >= self.handoff_at:
+            self.handoff_at = None
+            self._start_handoff()
+
+    def _on_enable(self):
+        # Homing comes first; it restarts a pending handoff when it is done.
+        self.handoff_at = None
+        if self.elevator is None:
+            return
+        if self.elevator.fault is not None:
+            self._log("WARN", "enabled with the elevator faulted (%s) - "
+                              "press D-pad up to re-home" % self.elevator.fault)
+            return
+        self._home("enabled")
+
+    # -------------------------------------------------------------- events
+    def coral_detected(self, now=None):
         """The cradle flagged a coral. Only called while enabled."""
         # Always, whatever the state: if two coral came in together, the
         # first stays in the cradle and the second goes back out.
         self.scheduler.schedule(self.pickup_reverse)
-
-        if self.state == EMPTY:
-            self._go(HANDOFF, "cradle flagged a coral")
-            self._start_handoff()
-        else:
+        if self.state != EMPTY:
             self._log("WARN", "cradle flagged a coral while %s - a second "
                               "coral? reversing" % self.state)
+            return
+        self._go(HANDOFF, "cradle flagged a coral")
+        if self.elevator is None:
+            return
+        if constants.HANDOFF_DELAY_MS <= 0:
+            self._start_handoff()
+        else:
+            self.handoff_at = ((now_ms() if now is None else now)
+                               + constants.HANDOFF_DELAY_MS)
 
-    def _start_handoff(self):
-        # Step 2 schedules the gripper handoff routine here.
-        self._log("INFO", "no handoff routine yet (step 2) - "
-                          "D-pad down returns to EMPTY")
+    def request_level(self, level):
+        """X / O / Square / Triangle. Pressing the current level's button
+        again goes back to CORAL_IN_GRIPPER."""
+        if self.state not in HOLDING:
+            self._log("INFO", "%s ignored: no coral in the gripper (%s)"
+                      % (level, self.state))
+            return
+        if self.elevator is None or not self.elevator.can_move():
+            self._log("INFO", "%s ignored: the elevator is not ready" % level)
+            return
+        if self._busy():
+            self._log("INFO", "%s ignored: %s is running"
+                      % (level, self.active.name))
+            return
+        target = CORAL_IN_GRIPPER if self.state == level else level
+        self._go(target, "%s button" % level)
+        self._move_to_pose()
+
+    def request_score(self):
+        """R2. Only from a level, and only once the robot is at its pose."""
+        if self.state not in LEVELS:
+            self._log("INFO", "score ignored: not at a level (%s)" % self.state)
+            return
+        if self.elevator is None or not self.elevator.can_move():
+            self._log("INFO", "score ignored: the elevator is not ready")
+            return
+        if not self.at_pose():
+            self._log("INFO", "score ignored: still moving to %s" % self.state)
+            return
+        self._run(RoutineCommand(routines.SCORE[self.state], self.elevator,
+                                 self.arm, self.gripper, self.intake,
+                                 on_done=self._score_done))
+
+    def request_home(self):
+        """D-pad up, in any state: clear an elevator fault and re-home.
+        Pressed while disabled it clears the fault, and homing runs on
+        enable (it always does)."""
+        if self.elevator is None:
+            return
+        self.handoff_at = None
+        self.elevator.clear_fault()
+        if self.enabled:
+            self._home("D-pad up")
+        else:
+            self._log("INFO", "D-pad up while disabled: the elevator "
+                              "re-homes on enable")
 
     def reset(self):
-        """D-pad down. Works from any state, at any time, enabled or not."""
-        for command in self._owned:
+        """D-pad down: back to EMPTY from any state, at any time, enabled
+        or not. Cancels what this machine started - except homing, which
+        is the elevator finding itself and lands in EMPTY's pose anyway."""
+        self.scheduler.cancel(self.pickup_reverse)
+        self.handoff_at = None
+        homing = self.active is not None and self.active.name == "Home"
+        if self.active is not None and not homing:
+            command, self.active = self.active, None
             self.scheduler.cancel(command)
         self._go(EMPTY, "reset by the operator")
+        if not homing:
+            self._move_to_pose()
+
+    # ------------------------------------------------------------ internals
+    def _home(self, reason):
+        self._log("INFO", "homing (%s)" % reason)
+        self._run(HomeCommand(self.elevator, self.arm, self.gripper,
+                              with_coral=self.state != EMPTY,
+                              on_done=self._home_done))
+
+    def _start_handoff(self):
+        if self.state != HANDOFF or self.elevator is None:
+            return
+        if self.active is not None and self.active.name == "Home":
+            return                    # homing restarts it when it finishes
+        if not self.elevator.can_move():
+            self._log("WARN", "handoff waiting: the elevator is %s - "
+                              "D-pad up re-homes" % (
+                                  "faulted" if self.elevator.fault else "not homed"))
+            return
+        self._run(RoutineCommand(routines.HANDOFF, self.elevator, self.arm,
+                                 self.gripper, self.intake,
+                                 on_done=self._handoff_done))
+
+    def _move_to_pose(self):
+        pose = routines.POSES.get(self.state)
+        if pose is None or self.elevator is None or not self.elevator.can_move():
+            return
+        hold = constants.GRIPPER_HOLD_SPEED if self.state in HOLDING else 0.0
+        routine = Routine("pose " + self.state, [Step(
+            elevator=pose.elevator, elevator_speed=routines.POSE_ELEVATOR_SPEED,
+            arm=pose.arm, arm_speed=routines.POSE_ARM_SPEED, gripper=hold)])
+        self._run(RoutineCommand(routine, self.elevator, self.arm,
+                                 self.gripper, self.intake,
+                                 on_done=self._pose_done))
+
+    def _run(self, command):
+        previous, self.active = self.active, command
+        if previous is not None and previous is not command:
+            self.scheduler.cancel(previous)
+        if not self.scheduler.schedule(command) and self.active is command:
+            self.active = None
+
+    def _finished(self, command):
+        """True if `command` is the one being tracked (then forgets it).
+        A command that was replaced reports "interrupted" and is ignored."""
+        if command is not self.active:
+            return False
+        self.active = None
+        return True
+
+    def _home_done(self, command, result):
+        if not self._finished(command):
+            return
+        if result != "done":
+            self._log("WARN", "homing ended: %s" % result)
+            return
+        if self.state in HOLDING:
+            if self.state != CORAL_IN_GRIPPER:
+                self._go(CORAL_IN_GRIPPER, "re-homed holding a coral")
+            self._move_to_pose()
+        elif self.state == HANDOFF:
+            # A coral flagged mid-homing still waits out HANDOFF_DELAY_MS
+            # (on_tick starts it); otherwise the handoff restarts now.
+            if self.handoff_at is None:
+                self._start_handoff()
+        else:
+            self._move_to_pose()
+
+    def _handoff_done(self, command, result):
+        if not self._finished(command):
+            return
+        if result == "done":
+            self._go(CORAL_IN_GRIPPER, "handoff complete")
+            self._move_to_pose()
+        else:
+            self._log("WARN", "handoff ended: %s - still HANDOFF; it is "
+                              "retried after the next homing" % result)
+
+    def _score_done(self, command, result):
+        if not self._finished(command):
+            return
+        if result == "done":
+            self._go(EMPTY, "scored")
+            self._home("after scoring")
+        else:
+            self._log("WARN", "scoring ended: %s - still %s"
+                      % (result, self.state))
+
+    def _pose_done(self, command, result):
+        self._finished(command)       # nothing to do: Hold takes over
 
     def _go(self, new_state, reason):
         old = self.state
@@ -102,7 +301,13 @@ class RobotStateMachine:
 
     # ------------------------------------------------------------ telemetry
     def telemetry(self):
+        active = self.active
+        routine = None
+        if active is not None:
+            routine = active.progress() if hasattr(active, "progress") else active.name
         return {
             "robot_state": self.state,
             "robot_state_ms": now_ms() - self.since_ms,
+            "routine": routine,
+            "at_pose": self.at_pose() if self.elevator is not None else None,
         }

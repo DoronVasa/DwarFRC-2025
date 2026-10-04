@@ -91,14 +91,11 @@ ELEVATOR_ENCODER_B = 20          # physical pin 26. internal pullups; COMMON->GN
                                  # (was GP19 until 2026-10b - see RIGHT_DRIVER)
 CORAL_LDR_ADC_PIN = 26           # physical pin 31, ADC0. Blocked = coral present
 
-# Battery sensing: no divider is wired to an ADC pin in the current
-# hardware. VSYS/3 on Pico 2 W is behind GP29, which is shared with the
-# CYW43 radio, so it is not safely readable while WiFi is up - and VSYS
-# is the BEC's regulated 5V, which would read flat while the pack sags.
-# Rev 2026-09 wires an INA226 across the pack instead, which is the real
-# answer; these two settings go away with it (see ROADMAP Phase 3).
-BATTERY_ADC_PIN = None
-BATTERY_DIVIDER_RATIO = 3.0
+# Battery voltage comes from the INA226's VBUS input, which taps the pack
+# directly (main.read_battery). There is no ADC divider: VSYS/3 on the
+# Pico 2 W is behind GP29, shared with the CYW43 radio and not safely
+# readable while WiFi is up - and VSYS is the BEC's regulated 5V, which
+# would read flat while the pack sags.
 
 # --------------------------------------------------------------- motors
 PWM_FREQ_HZ = 20000              # above audible; TB6612 tolerates up to 100kHz
@@ -172,10 +169,10 @@ DRIVE_MOTORS = {
     "back_right": ("right", "b"),
 }
 
-# The gripper roller (GRIPPER_DRIVER channel A) joins this with step 2.
 MECHANISM_MOTORS = {
     "intake": ("mech", "a"),
     "straightinator": ("mech", "b"),
+    "gripper": ("gripper", "a"),
 }
 
 # Per-motor inversion. On a mirrored drivebase one side is normally
@@ -290,29 +287,31 @@ DRIVE_MIN_OUTPUT = 0.0           # below this magnitude, output is zeroed
 # --------------------------------------------------------------- coral path
 # Intake + straightinator (MECH TB6612, 5V BEC). They always run together.
 # Every *_SPEED is a fraction of full duty, 0..1. The DIRECTION comes from
-# the action (R2 pulls in, the pickup reverse and R1 push out), never from
+# the action (L2 pulls in, the pickup reverse and L1 push out), never from
 # the sign of these numbers; check_fractions() warns at boot if one is
 # outside 0..1.
 #
-# Inversion: True flips that motor's direction. BRING-UP: hold R2 on blocks
+# Inversion: True flips that motor's direction. BRING-UP: hold L2 on blocks
 # and watch each motor - anything pushing coral OUT gets flipped here.
+# The gripper: + must pull a coral IN (see "gripper" below).
 MECHANISM_INVERTED = {
     "intake": True,
     "straightinator": False,
+    "gripper": False,
 }
 
-# R2 held: pull coral in. Only while the robot is EMPTY.
+# L2 held: pull coral in. Only while the robot is EMPTY.
 INTAKE_SPEED = 0.4
 STRAIGHTINATOR_SPEED = 1.0
 
 # The moment the cradle flags a coral, both run backwards for this long -
 # so if two coral came in at once, the first stays in the cradle and the
-# second is spat back out. R2 cannot interrupt it.
+# second is spat back out. L2 cannot interrupt it.
 PICKUP_REVERSE_MS = 250
 PICKUP_REVERSE_INTAKE_SPEED = 0.4
 PICKUP_REVERSE_STRAIGHTINATOR_SPEED = 0.2
 
-# R1 held: manual unjam, both backwards. Separate from the pickup reverse
+# L1 held: manual unjam, both backwards. Separate from the pickup reverse
 # on purpose. Starting values only - nobody has tuned these yet.
 UNJAM_INTAKE_SPEED = 0.2
 UNJAM_STRAIGHTINATOR_SPEED = 1.0
@@ -352,12 +351,91 @@ ARM_SERVO_PIN = 10               # physical pin 14 - TowerPro 9g, takes an ANGLE
 ELEVATOR_SERVO_L_PIN = 14        # physical pin 19 - TK320MG, takes a SPEED
 ELEVATOR_SERVO_R_PIN = 15        # physical pin 20 - TK320MG, takes a SPEED
 
+# --------------------------------------------------------------- elevator
+# Two TK320MG continuous-rotation servos that face each other, so one runs
+# mirrored. The pulse sets SPEED: the stop pulse is stop, stop +/- RANGE is
+# full speed. Positive elevator speed = UP.
+# BRING-UP with tools/elevator_bench.py: jog up - if the carriage goes down
+# flip BOTH entries; if the two servos fight each other flip ONE.
+ELEVATOR_SERVO_INVERTED = {"left": False, "right": True}
+# Stop pulse per servo. A servo that creeps at "stop" needs its own trimmed
+# (eb.neutral() holds both at stop so you can see it).
+ELEVATOR_SERVO_STOP_US = {"left": 1500, "right": 1500}
+ELEVATOR_SERVO_RANGE_US = 500
+
+# Position is in encoder counts from home (0 = bottom). The decoder counts
+# every valid quadrature transition exactly as the bench sketch did, so
+# bench numbers carry over. Counts must RISE as the elevator rises.
+ELEVATOR_ENCODER_INVERTED = False
+ELEVATOR_MAX_COUNTS = 60         # top of travel; targets clamp here. MEASURE IT.
+
+# Closed loop, from the bench sketch: within TOLERANCE is "arrived", speed
+# ramps down over PROP_BAND, and never drops below MIN_DRIVE (stiction).
+ELEVATOR_TOLERANCE_COUNTS = 1
+ELEVATOR_PROP_BAND_COUNTS = 4
+ELEVATOR_MIN_DRIVE = 0.3
+ELEVATOR_MOVE_TIMEOUT_MS = 8000  # a routine step slower than this faults (bench: 8000)
+
+# --------------------------------------------------------------- homing
+# Arm to its homing angle first, then the elevator DOWN at HOMING_SPEED
+# until the servo current stays at or above HOMING_CURRENT_A for
+# HOMING_CURRENT_MS - the bottom hard stop - and that spot becomes count 0.
+# Runs on every enable, after every scoring routine, and on D-pad up.
+# Starting values from the bench sketch; re-tune on 2S with the current plot.
+HOMING_SPEED = 0.75
+HOMING_ARM_ANGLE = 30            # arm while homing, robot EMPTY
+HOMING_ARM_ANGLE_WITH_CORAL = 50 # arm while homing, coral possibly held
+HOMING_CURRENT_A = 0.7
+HOMING_CURRENT_MS = 80
+HOMING_TIMEOUT_MS = 10000        # no spike by then: fault
+
+# --------------------------------------------------------------- safety
+# Any OTHER current spike - outside homing - stops the elevator and latches
+# a fault. Only D-pad up clears it, and that re-homes: never automatic.
+# Held longer than the homing spike so a start-up surge is not a jam.
+SAFETY_CURRENT_A = 0.75
+SAFETY_CURRENT_MS = 200
+
+# --------------------------------------------------------------- INA226
+# Current = shunt voltage / INA226_SHUNT_OHMS, the resistor actually fitted
+# (read it off the board: "R100" = 0.1). The chip measures +/-81.92 mV, so
+# a 0.1 ohm shunt pins at 0.82 A: every current threshold must stay below
+# that or it can never trip - check_fractions() warns if one does not.
+INA226_SHUNT_OHMS = 0.1
+INA226_RETRY_MS = 500            # a lost sensor is retried this often
+INA226_STALE_MS = 100            # moving with no reading this long = fault
+
+# --------------------------------------------------------------- arm
+# TowerPro 9g positional servo. Angles map to pulses the way Arduino's
+# Servo library does (544-2400 us), so the bench sketch's angles carry over.
+ARM_MIN_US = 544
+ARM_MAX_US = 2400
+ARM_MIN_ANGLE = 0                # every target is clamped to these
+ARM_MAX_ANGLE = 180
+# No position feedback: the firmware moves the commanded angle at
+# (speed x ARM_MAX_DEG_PER_S) and calls it arrived ARM_SETTLE_MS after the
+# command gets there.
+ARM_MAX_DEG_PER_S = 600
+ARM_SETTLE_MS = 150
+
+# --------------------------------------------------------------- gripper
+# Roller on GRIPPER TB6612 channel A. Speeds in routines are SIGNED: +
+# pulls a coral in, - pushes it out. In a coral-holding pose it runs at
+# GRIPPER_HOLD_SPEED (0 = off).
+GRIPPER_HOLD_SPEED = 0.0
+
+# --------------------------------------------------------------- handoff
+# Cradle flags a coral -> the pickup reverse runs -> HANDOFF_DELAY_MS after
+# the flag, the handoff routine starts (pico/routines.py). 0 = at once,
+# overlapping the reverse. Default: just after PICKUP_REVERSE_MS.
+HANDOFF_DELAY_MS = 300
+
 # --------------------------------------------------------------- status lights
 # Both RGB LEDs are COMMON ANODE: a leg lights when its pin goes LOW, so
 # every duty is inverted and duty_u16(0) is FULL brightness. The RSL is a
 # discrete LED wired the other way round, active high. Whatever drives
 # these reads the polarity from here instead of hard-coding it.
-RGB_PWM_FREQ_HZ = 500
+RGB_PWM_FREQ_HZ = 1000
 RGB_ACTIVE_LOW = True
 RGB1_PINS = {"r": 12, "g": 13, "b": 9}     # physical pins 16, 17, 12
 RGB2_PINS = {"r": 28, "g": 16, "b": 17}    # physical pins 34, 21, 22
@@ -417,6 +495,7 @@ SPEED_FRACTIONS = (
     "INTAKE_SPEED", "STRAIGHTINATOR_SPEED",
     "PICKUP_REVERSE_INTAKE_SPEED", "PICKUP_REVERSE_STRAIGHTINATOR_SPEED",
     "UNJAM_INTAKE_SPEED", "UNJAM_STRAIGHTINATOR_SPEED",
+    "HOMING_SPEED", "ELEVATOR_MIN_DRIVE",
 )
 
 
@@ -436,6 +515,20 @@ def check_fractions():
                         % CRADLE_DROP_FRACTION)
     if RSL_ON_MS <= 0 or RSL_OFF_MS <= 0:
         problems.append("RSL_ON_MS and RSL_OFF_MS must both be positive")
+    if not -1.0 <= GRIPPER_HOLD_SPEED <= 1.0:
+        problems.append("GRIPPER_HOLD_SPEED = %r is outside -1..1"
+                        % GRIPPER_HOLD_SPEED)
+    # A threshold the INA226 can never read is a limit that never trips.
+    clip_a = 0.08192 / INA226_SHUNT_OHMS
+    for name in ("HOMING_CURRENT_A", "SAFETY_CURRENT_A"):
+        if globals()[name] >= clip_a:
+            problems.append("%s = %r A but a %r ohm shunt reads at most "
+                            "%.2f A - it can never trip"
+                            % (name, globals()[name], INA226_SHUNT_OHMS,
+                               clip_a))
+    if not ARM_MIN_ANGLE <= HOMING_ARM_ANGLE <= ARM_MAX_ANGLE or not (
+            ARM_MIN_ANGLE <= HOMING_ARM_ANGLE_WITH_CORAL <= ARM_MAX_ANGLE):
+        problems.append("a HOMING_ARM_ANGLE is outside ARM_MIN/MAX_ANGLE")
     return problems
 
 

@@ -18,16 +18,21 @@ from commands.coral_commands import (
     ResetStateCommand,
     UnjamCommand,
 )
+from commands.elevator_commands import HoldCommand, RequestCommand
 from commands.drive_command import (
     CalibrateHeadingCommand,
     DriveCommand,
     ResetFieldForwardCommand,
     ToggleFieldOrientedCommand,
 )
+from hal.ina226 import INA226
 from hal.mcp23017 import MCP23017
-from state_machine import RobotStateMachine
+from state_machine import L1, L2, L3, L4, RobotStateMachine
+from subsystems.arm import Arm
 from subsystems.cradle import Cradle
 from subsystems.drivetrain import Drivetrain
+from subsystems.elevator import Elevator
+from subsystems.gripper import Gripper
 from subsystems.intake import Intake
 
 HELD = "held"
@@ -42,9 +47,13 @@ class RobotContainer:
         self.telemetry = telemetry
         self.i2c = None
         self.expander = None
+        self.ina226 = None
         self.drivetrain = None
         self.intake = None
         self.cradle = None
+        self.elevator = None
+        self.arm = None
+        self.gripper = None
         self.state_machine = None
         self._bindings = {}          # action -> (mode, command)
         self._held_active = {}       # action -> command currently running
@@ -72,14 +81,29 @@ class RobotContainer:
         self.cradle.setup()
         self.scheduler.register_subsystem(self.cradle)
 
+        # The scoring end: elevator + arm + gripper. Every command that moves
+        # it requires all three; when none is running, HoldCommand keeps the
+        # elevator on its target.
+        self.elevator = Elevator(self.ina226, self.telemetry)
+        self.elevator.setup()
+        self.arm = Arm()
+        self.arm.setup()
+        self.gripper = Gripper(self.expander)
+        self.gripper.setup()
+        for subsystem in (self.elevator, self.arm, self.gripper):
+            self.scheduler.register_subsystem(subsystem)
+        self.scheduler.set_default_command(
+            self.elevator, HoldCommand(self.elevator, self.arm, self.gripper))
+
         self.state_machine = RobotStateMachine(
-            self.scheduler, self.intake, self.telemetry)
+            self.scheduler, self.intake, self.elevator, self.arm,
+            self.gripper, telemetry=self.telemetry)
 
         if self.telemetry:
-            self.telemetry.add_provider(self.drivetrain.telemetry)
-            self.telemetry.add_provider(self.intake.telemetry)
-            self.telemetry.add_provider(self.cradle.telemetry)
-            self.telemetry.add_provider(self.state_machine.telemetry)
+            for provider in (self.drivetrain, self.intake, self.cradle,
+                             self.elevator, self.arm, self.gripper,
+                             self.ina226, self.state_machine):
+                self.telemetry.add_provider(provider.telemetry)
 
         self.configure_bindings()
 
@@ -102,6 +126,15 @@ class RobotContainer:
                       % self.expander.error)
         if self.telemetry:
             self.telemetry.add_provider(self.expander.telemetry)
+
+        # Elevator servo current (the travel limits) and pack voltage.
+        self.ina226 = INA226(self.i2c)
+        if self.ina226.init():
+            self._log("INFO", "INA226 online at 0x%02X, shunt %.3f ohm"
+                      % (self.ina226.address, constants.INA226_SHUNT_OHMS))
+        else:
+            self._log("ERROR", "INA226 init failed (%s) - the elevator will "
+                               "not home or move" % self.ina226.error)
 
     def _log(self, level, msg):
         if self.telemetry:
@@ -131,13 +164,27 @@ class RobotContainer:
         self.bind_pressed("reset_state",
                           ResetStateCommand(self.state_machine))
 
+        # Scoring end. Each is a request: the state machine decides whether
+        # it is allowed in the current state (state_machine.py).
+        sm = self.state_machine
+        for action, level in (("elevator_l1", L1), ("elevator_l2", L2),
+                              ("elevator_l3", L3), ("elevator_l4", L4)):
+            self.bind_pressed(action, RequestCommand(action, sm.request_level,
+                                                     level))
+        self.bind_pressed("score", RequestCommand("score", sm.request_score))
+        # D-pad up also works while disabled: it clears an elevator fault,
+        # and homing then runs on enable.
+        self.bind_pressed("home_elevator",
+                          RequestCommand("home_elevator", sm.request_home,
+                                         when_disabled=True))
+
     # ------------------------------------------------------------ binding api
     def bind_held(self, action, command):
         """Run while the action is held, cancel on release (whileTrue).
 
         Load-bearing detail: once scheduled, the binding counts as used
         until the button is RELEASED. If the command is interrupted while
-        the button is still held - R2's intake cut off by the pickup
+        the button is still held - L2's intake cut off by the pickup
         reverse - it is not restarted; the button must be pressed again.
         If the schedule is refused (the subsystem is busy with a command
         that cannot be interrupted), it is retried every tick while held.
@@ -203,6 +250,8 @@ class RobotContainer:
                 self._toggled.discard(action)
 
         self._poll_cradle(enabled)
+        if self.state_machine is not None:
+            self.state_machine.on_tick(enabled)
 
     def _poll_cradle(self, enabled):
         """Coral flags are drained every tick, so one raised while disabled

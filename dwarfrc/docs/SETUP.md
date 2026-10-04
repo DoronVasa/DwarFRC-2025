@@ -173,13 +173,16 @@ What should end up on the board:
 
 ```
 main.py  constants.py  clock.py  control_state.py  robot_container.py
-state_machine.py  telemetry.py  secrets.py
+state_machine.py  routines.py  telemetry.py  secrets.py
 comms/          protocol.py  link.py  watchdog.py
 command_based/  command.py  subsystem.py  scheduler.py
-subsystems/     drivetrain.py  intake.py  cradle.py
-commands/       drive_command.py  coral_commands.py
+subsystems/     drivetrain.py  intake.py  cradle.py  elevator.py  arm.py
+                gripper.py
+commands/       drive_command.py  coral_commands.py  routine.py
+                elevator_commands.py
 hal/            motor.py  tb6612.py  mag3110.py  mcp23017.py  output_bit.py
-                signal_light.py  light_sensor.py
+                signal_light.py  light_sensor.py  servo.py  quadrature.py
+                ina226.py
 ```
 
 Check it by eye in the Pico pane — and make sure **`secrets.py` is there**,
@@ -389,7 +392,7 @@ Robot on blocks, no coral yet. Upload the files in §3, then work down.
 
 ### 1. Directions
 
-Hold **R2**. Both the intake and the straightinator must pull coral **in**
+Hold **L2**. Both the intake and the straightinator must pull coral **in**
 (toward the cradle). Any motor pushing outward gets flipped in
 `constants.MECHANISM_INVERTED` - never with a negative speed, which
 `check_fractions()` reports at boot. To check one motor on its own from
@@ -397,9 +400,9 @@ the Shell: `mb.spin('intake', duty=0.3)` or `mb.spin('straightinator',
 duty=0.3)` (§7b).
 
 The speeds are all in `constants.py`, section "coral path", each a 0..1
-fraction: `INTAKE_SPEED` / `STRAIGHTINATOR_SPEED` for R2, the
+fraction: `INTAKE_SPEED` / `STRAIGHTINATOR_SPEED` for L2, the
 `PICKUP_REVERSE_*` pair and `PICKUP_REVERSE_MS` for the automatic reverse,
-the `UNJAM_*` pair for R1.
+the `UNJAM_*` pair for L1.
 
 ### 2. Tune the cradle
 
@@ -432,35 +435,201 @@ Enabled, still on blocks:
 
 | Do this | Expect |
 |---|---|
-| Hold R2 | Both pull in. `intake_mode` = intake, `robot_state` = EMPTY |
-| Feed a coral while holding R2 | When it reaches the cradle: both reverse for `PICKUP_REVERSE_MS` (1s), then stop. `robot_state` → HANDOFF. The log says `state EMPTY -> HANDOFF` |
-| Keep holding R2 | Nothing. R2 is ignored in any state but EMPTY |
-| Hold R1 | Both reverse at the unjam speeds, in any state, for as long as you hold it |
+| Hold L2 | Both pull in. `intake_mode` = intake, `robot_state` = EMPTY |
+| Feed a coral while holding L2 | When it reaches the cradle: both reverse for `PICKUP_REVERSE_MS`, then stop. `robot_state` → HANDOFF. The log says `state EMPTY -> HANDOFF` |
+| Keep holding L2 | Nothing. L2 is ignored in any state but EMPTY |
+| Hold L1 | Both reverse at the unjam speeds, in any state, for as long as you hold it |
 | Press D-pad down | `robot_state` → EMPTY. Works at any time, enabled or not |
-| Release R2, press it again | Intaking again |
+| Release L2, press it again | Intaking again |
 
-In step 1 nothing hands the coral to the gripper yet, so after every
-detection the robot waits in HANDOFF until **D-pad down**. That is
-expected until step 2 writes the handoff.
+With step 2 on the board, a flagged coral is handed to the gripper
+automatically `HANDOFF_DELAY_MS` later - but only once the elevator has
+homed. Until its bring-up (§6d) is done, expect the log to say
+`handoff waiting: the elevator is ...` and the robot to wait in HANDOFF
+until **D-pad down**.
 
 ### 4. The RSL
 
 Disabled: the RSL and the Pico's onboard LED are both solid. Enabled: both
 blink, in step. The rate is `RSL_ON_MS` / `RSL_OFF_MS` in
-`constants.py` - a 1 Hz placeholder, because FRC publishes no official
-rate. If you can film a real FRC robot's RSL, count the frames over ten
-blinks and put the real numbers there.
+`constants.py` (200 / 200 since the 2026-10 tuning; FRC publishes no
+official rate). If you can film a real FRC robot's RSL, count the frames
+over ten blinks and put the real numbers there.
+
+---
+
+## 6d. Scoring end bring-up (elevator, arm, gripper)
+
+Work down in order: each step's numbers are needed by the next. The
+elevator servos run straight off the 2S pack and can break the mechanism,
+so keep a hand near the power switch and start with the carriage
+mid-travel. **Thonny's Stop does not stop a continuous servo** - it keeps
+running at its last pulse. `eb.stop()` sends both to their stop pulse;
+pulling power always works.
+
+### 0. The bench tool
+
+In Thonny: stop `main.py` (Ctrl-C in the Shell), upload
+`tools/elevator_bench.py` to `/`, then in the Shell:
+
+```
+>>> import elevator_bench as eb
+>>> eb.status()
+```
+
+It prints the encoder count, the servo current, the pack voltage and the
+I2C scan, which must include 0x40. If the current reads `n/a` the INA226
+is not answering, and nothing below works without it: it is how the
+elevator finds the bottom and notices a jam.
+
+After editing `constants.py`: upload it, press Ctrl-D (soft reboot - this
+starts `main.py`), Ctrl-C to stop it, and import `eb` again.
+
+### 1. The shunt resistor
+
+Read the marking on the INA226 board's shunt resistor - "R100" = 0.1 Ω
+(the stock module, and what the bench sketch used), "R020" = 0.02 Ω,
+"R010" = 0.01 Ω - and set `INA226_SHUNT_OHMS` to it. A wrong value scales
+every current reading, so homing and the latch would trip at the wrong
+current. With 0.1 Ω the sensor pins at 0.82 A (`ina_clipped` turns red),
+so every current threshold must stay under that; `check_fractions()` warns
+at boot if one does not.
+
+### 2. Stop trim
+
+```
+>>> eb.neutral(3)
+```
+
+Both servos sit at their stop pulse for 3 s; it prints how far the
+carriage moved. If it crept, watch which horn turns and nudge that
+servo's `ELEVATOR_SERVO_STOP_US` entry by a few µs until it stays put.
+
+### 3. Directions
+
+```
+>>> eb.jog(0.3, 300)
+```
+
+A positive speed must move the carriage **up**, and the printed count
+must be positive.
+
+| What happened | Fix in `constants.py` |
+|---|---|
+| Up, count positive | nothing - done |
+| Down | flip **both** entries of `ELEVATOR_SERVO_INVERTED` |
+| Didn't move, servos straining, current high | they fight each other: flip **one** entry |
+| Up, but the count went negative (`WRONG WAY`) | flip `ELEVATOR_ENCODER_INVERTED` |
+
+Jog again after each change. `eb.watch(5)` prints count and current every
+100 ms - turn the mechanism by hand and the count must follow, with
+`skipped` staying at or near 0.
+
+### 4. Homing
+
+```
+>>> eb.home()
+```
+
+The homing sequence on its own: arm to `HOMING_ARM_ANGLE`, then down at
+`HOMING_SPEED` until the current holds above `HOMING_CURRENT_A` for
+`HOMING_CURRENT_MS`. It prints the peak current it saw. Compare it with a
+free-running move down (`eb.jog(-0.75, 1000)`, which prints its peak too):
+`HOMING_CURRENT_A` belongs between the two, `HOMING_CURRENT_MS` long
+enough that the surge of starting is not taken for the bottom, and
+`HOMING_SPEED` slow enough not to slam the stop.
+
+### 5. Top of travel
+
+After `eb.home()` (so 0 is the bottom), jog up in short steps -
+`eb.jog(0.4, 300)` - until the carriage is just short of the top, then
+`eb.status()`. Set `ELEVATOR_MAX_COUNTS` a little below that count; every
+target is clamped to it. 60 is a placeholder.
+
+### 6. Arm and gripper
+
+`eb.arm(90)` sends the arm to 90°. Check that the whole range is safe with
+the carriage at the bottom, or set `ARM_MIN_ANGLE` / `ARM_MAX_ANGLE` to the
+safe part - every target is clamped to it. This is also where to find the
+angles for the poses and the two homing angles.
+
+The gripper: `mb.spin('gripper', duty=0.3)` (`motor_bench`, §7b) must pull
+a coral **in**; if not, flip `MECHANISM_INVERTED["gripper"]`.
+
+### 7. Under `main.py`
+
+Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
+
+1. **Enable.** The log says `homing (enabled)`: the arm moves first, then
+   the carriage goes down to the stop, `elevator homed`, and it settles in
+   EMPTY's pose. `elevator_homed` TRUE, `elevator_pos` 0.
+2. **The latch.** Watch the *Elevator servo current / position* plot over
+   a few moves, a coral held at L4 included. `SAFETY_CURRENT_A` held for
+   `SAFETY_CURRENT_MS` must sit above every normal move's peak and below a
+   stall. If a normal move trips it (`elevator_fault` goes red), raise one
+   of them - never past what a stall reads.
+3. **Poses.** Edit `pico/routines.py` and re-upload it. L1, L2 and L4 are
+   placeholders; EMPTY, CORAL_IN_GRIPPER and L3 are from the spec.
+4. **The handoff.** Feed a coral: `routine` steps through `handoff 1/3` to
+   `3/3`, then CORAL_IN_GRIPPER. Tune the steps until it grabs every time.
+5. **Scoring.** The shipped scoring routines only spit the coral out
+   where the robot stands (gripper -1 for 600 ms). Write the real ones in
+   `SCORE`.
+
+### 8. The full sequence
+
+| Do this | Expect |
+|---|---|
+| Enable | Homes - arm, then down to the stop - then EMPTY's pose |
+| Feed a coral (hold L2) | HANDOFF and the pickup reverse; `HANDOFF_DELAY_MS` later the handoff; then CORAL_IN_GRIPPER |
+| Triangle | `robot_state` L4 at once; the elevator climbs to L4's pose |
+| R2 while it is still climbing | Nothing; the log says `score ignored: still moving` |
+| R2 at the pose | The L4 scoring routine, then EMPTY, then it homes again |
+| X / O / Square / Triangle at a level | That level; the same level's button again returns to CORAL_IN_GRIPPER |
+| D-pad up | Homes, from any state; holding a coral, it ends in CORAL_IN_GRIPPER |
+| D-pad down | EMPTY at once, from any state |
+| Block the carriage mid-move (a stick, not fingers) | After `SAFETY_CURRENT_MS` it stops and `elevator_fault` turns red. Nothing on the scoring end moves - not even after re-enabling - until D-pad up |
 
 ---
 
 ## 7. Troubleshooting
 
-**R2 does nothing.**
+**L2 does nothing.**
 Check `robot_state` in the State grid. Intake only runs in EMPTY: one coral
 at a time. If a coral fell out or a detection was false, press **D-pad
-down**, then release and press R2 again. If `robot_state` is EMPTY and
+down**, then release and press L2 again. If `robot_state` is EMPTY and
 `intake_mode` stays `stopped`, check `mcp_ok` - the mechanism motors'
 direction pins are on the expander too.
+
+**The elevator does nothing; level buttons are ignored.**
+Look at `elevator_homed`, `elevator_fault` and `robot_state`. A level
+button needs a coral in the gripper (CORAL_IN_GRIPPER or a level) and a
+homed elevator with no fault, and nothing else running; every refusal is
+logged with its reason.
+
+**`elevator_fault` is red.**
+It says why. Only **D-pad up** clears it (it re-homes straight after);
+re-enabling does not. `current spike` - something jammed, or
+`SAFETY_CURRENT_A` / `_MS` sit below what a normal move draws (§6d step 7).
+`current sensor lost` / `cannot home` - the INA226 stopped answering:
+check `ina_ok` and the I2C scan. `homing timed out` - the carriage never
+made its spike: it went the wrong way (§6d step 3), or `HOMING_CURRENT_A`
+is above what a stall reads (a 0.1 Ω shunt never reads above 0.82 A).
+`... step N timed out` - a routine target it cannot reach, often a pose
+above the real top of travel.
+
+**The carriage creeps or bobs when it should be still.**
+Stop trim (§6d step 2). Holding pushes a sagging carriage back, so one
+that bobs around a target is the hold fighting creep.
+
+**`elevator_skipped` climbs while the elevator moves.**
+The encoder is missing edges - the wheel is spinning too fast or
+bouncing. Positions will drift; slow the elevator or check the encoder's
+mounting.
+
+**Thonny's Stop left the elevator running.**
+Continuous servos keep their last pulse. `eb.stop()` from the Shell
+(after `import elevator_bench as eb`), or pull power.
 
 **The robot reverses when there is no coral (false cradle flags).**
 Something is shading the cradle long enough to look like a coral. See

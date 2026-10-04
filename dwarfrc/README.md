@@ -11,8 +11,9 @@ to be useful.
 2. `docs/ARCHITECTURE.md` — the system design: protocol, libraries,
    telemetry schema, failsafe behavior. Reviewed and accepted; §10 lists
    deviations made during implementation, §13 a postmortem worth reading
-   before debugging any motor, §14 what the rewire still needs in
-   firmware. Check its "Status" line at the top before assuming it's final.
+   before debugging any motor, §14 what the rewire changed in firmware,
+   §17-§18 how the mechanisms behave and why. Check its "Status" line at
+   the top before assuming it's final.
 3. `ROADMAP.md` — what's built, what's next, what's explicitly deferred.
    Check this before proposing new work — it may already be scoped or
    deliberately out of scope.
@@ -49,15 +50,19 @@ RGB LEDs and an RSL.
 **The drivetrain works on the new harness** (2026-10b): `constants.py`
 holds the rev 2026-10b pin map (checked against `pinout.csv` by the host
 tests), the direction pins run through the MCP23017, and all four wheels
-drive correctly from the driver station. **Phase 3 step 1 is written and
-host-tested but not yet run on the robot:** the coral path (intake and
-straightinator on R2/R1, the cradle detecting coral by a drop in ambient
-light, the automatic reverse), the robot's 7-state state machine (D-pad
-down resets it), and the RSL with the onboard LED as its twin
-(`ARCHITECTURE.md` §17). Elevator, arm, gripper, RGB LEDs and the INA226
-have pins in `constants.py` but no code. `ROADMAP.md` Phase 3 sets the
-order. **Each mechanism's behaviour is specified by the human before it
-is written** — ask, don't infer it from the hardware.
+drive correctly from the driver station. **Phase 3 step 1 works on the
+robot** (2026-10, first round of tuning done): the coral path (intake and
+straightinator held on L2/L1, the cradle detecting coral by a drop in
+ambient light, the automatic reverse), the robot's 7-state state machine
+(D-pad down resets it), and the RSL with the onboard LED as its twin
+(`ARCHITECTURE.md` §17). **Phase 3 step 2 is written and host-tested but
+not yet run on the robot:** the elevator (two continuous servos, the
+encoder, current-sensed homing and a safety latch), the arm, the gripper,
+the handoff and scoring routines, and every L1-L4 transition
+(`ARCHITECTURE.md` §18; bring-up in `docs/SETUP.md` §6d). Only the RGB
+status LEDs have pins in `constants.py` but no code. `ROADMAP.md` Phase 3
+sets the order. **Each mechanism's behaviour is specified by the human
+before it is written** — ask, don't infer it from the hardware.
 
 Five things a new agent should not re-derive:
 
@@ -114,14 +119,19 @@ inventing a new one.
   the PC asked for. The onboard LED is its exact twin. People around the
   robot trust that light; it must never blink while the motors are held
   zeroed. `ARCHITECTURE.md` §17.
+- **An elevator fault is cleared only by the operator (D-pad up).** A
+  current spike, a lost current sensor, a failed homing or a routine
+  timeout stops the scoring end and latches `elevator_fault`. Never clear
+  it automatically — not on enable, not on a timer, not when the sensor
+  comes back. The human asked for that as an extra precaution.
+  `ARCHITECTURE.md` §18.
 - **Communication/command-receiving code must not directly drive
   mechanisms.** `comms/` only ever updates shared state. Subsystems go in
   `pico/subsystems/`, commands in `pico/commands/`, hardware drivers in
   `pico/hal/`; `command_based/` holds the framework base classes only and
   should not accumulate robot-specific code.
 - Check `ROADMAP.md` before adding a mechanism. All the hardware now
-  exists, but the only mechanism with *code* is the drivetrain. The other
-  mechanisms' pins are already in `constants.py`; their code is not.
+  exists and every mechanism has code; only the RGB status LEDs do not.
 - **Don't "simplify" the speed-matching layer**, even though it is
   currently a no-op. All four corners are 500 RPM now, so every scale is
   1.0 — but the first drivetrain had 330 vs 120 RPM gearboxes and a
@@ -143,7 +153,8 @@ docs/
 ROADMAP.md                     # status + next tasks
 README.md                       # this file
 
-tools/                   # host tests (run anywhere) + motor_bench.py (on the Pico)
+tools/                   # host tests (run anywhere) + motor_bench.py,
+                         # elevator_bench.py (on the Pico)
 
 pico/                    # MicroPython firmware
   main.py                # boot + 50Hz control loop + asyncio task wiring
@@ -152,15 +163,20 @@ pico/                    # MicroPython firmware
   control_state.py          # shared state object; the comms/mechanism seam
   robot_container.py         # builds the I2C bus + expander, subsystems, bindings
   state_machine.py           # EMPTY / HANDOFF / CORAL_IN_GRIPPER / L1-L4
+  routines.py                 # poses, the handoff and scoring routines
   telemetry.py                # telemetry snapshots + rate-limited logs
   secrets.example.py           # copy to secrets.py (gitignored)
   comms/                        # protocol.py, link.py, watchdog.py
   command_based/                 # framework only: command, subsystem, scheduler
-  subsystems/                      # drivetrain.py, intake.py, cradle.py
-  commands/                         # drive_command.py, coral_commands.py
+  subsystems/                      # drivetrain.py, intake.py, cradle.py,
+                                   # elevator.py, arm.py, gripper.py
+  commands/                         # drive_command.py, coral_commands.py,
+                                    # routine.py (the routine player),
+                                    # elevator_commands.py (homing, hold)
   hal/                               # motor.py (ABC), tb6612.py, mag3110.py,
                                      # mcp23017.py (direction pins), output_bit.py,
-                                     # signal_light.py (RSL), light_sensor.py
+                                     # signal_light.py (RSL), light_sensor.py,
+                                     # servo.py, quadrature.py, ina226.py
 
 pc/                      # PySide6 driver station
   app.py                 # always-on-top window, 50Hz control tick
@@ -189,8 +205,13 @@ pc/                      # PySide6 driver station
 | heading sign or calibration | `constants.MAG_*` |
 | intake / straightinator speeds, reverse time, inversion | `constants.py` "coral path" — every speed a 0..1 fraction |
 | how the cradle decides "coral" | `constants.CRADLE_DROP_FRACTION` / `CRADLE_DROP_MS` — `docs/SETUP.md` §6c |
-| who wins between R1, R2 and the auto-reverse | `pico/commands/coral_commands.py` (docstring is the source of truth) |
+| who wins between L1, L2 and the auto-reverse | `pico/commands/coral_commands.py` (docstring is the source of truth) |
 | the robot's states and their transitions | `pico/state_machine.py` |
+| a pose, the handoff, a scoring routine | `pico/routines.py` — one line per step; format in `pico/commands/routine.py` |
+| homing (speed, arm angles, current spike) | `constants.py` "homing" |
+| what counts as a jam (the safety latch) | `constants.SAFETY_CURRENT_A` / `SAFETY_CURRENT_MS` |
+| elevator servo direction, trim, travel | `constants.py` "elevator" — `docs/SETUP.md` §6d |
+| the INA226 shunt resistor | `constants.INA226_SHUNT_OHMS` — read it off the board |
 | RSL blink timing | `constants.RSL_ON_MS` / `RSL_OFF_MS` |
 
 ## Conventions

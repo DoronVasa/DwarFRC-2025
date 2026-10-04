@@ -150,24 +150,30 @@ check("take_in: intake %.1f + straightinator %.1f, both forward" % (
       near(it.motors["intake"].duty(), constants.INTAKE_SPEED)
       and near(it.motors["straightinator"].duty(), constants.STRAIGHTINATOR_SPEED)
       and it.mode == "intake")
-check("...forward on the expander: GPB0 high/GPB1 low, GPB2 high/GPB3 low",
-      bus.pin(8) == 1 and bus.pin(9) == 0 and bus.pin(10) == 1 and bus.pin(11) == 0)
+# Which IN pin goes high for "forward" depends on MECHANISM_INVERTED.
+IN_F = 0 if constants.MECHANISM_INVERTED["intake"] else 1
+ST_F = 0 if constants.MECHANISM_INVERTED["straightinator"] else 1
+check("...forward on the expander, as MECHANISM_INVERTED says (GPB0/1 intake, GPB2/3 straightinator)",
+      bus.pin(8) == IN_F and bus.pin(9) == 1 - IN_F
+      and bus.pin(10) == ST_F and bus.pin(11) == 1 - ST_F)
 it.push_out(0.3, 0.6, "unjam")
 check("push_out: both backwards at the given magnitudes",
       near(it.motors["intake"].duty(), -0.3) and near(it.motors["straightinator"].duty(), -0.6)
-      and bus.pin(8) == 0 and bus.pin(9) == 1)
+      and bus.pin(8) == 1 - IN_F and bus.pin(9) == IN_F)
 it.stop()
 check("stop: both zero", all(m.duty() == 0.0 for m in it.motors.values()) and it.mode == "stopped")
 with patched(INTAKE_SPEED=0.5):
     it.take_in()
     check("intake speed is read from constants each time", near(it.motors["intake"].duty(), 0.5))
 it.stop()
-with patched(MECHANISM_INVERTED={"intake": True, "straightinator": False}):
+flipped = dict(constants.MECHANISM_INVERTED)
+flipped["intake"] = not flipped["intake"]
+with patched(MECHANISM_INVERTED=flipped):
     bus2 = FakeMCPBus(); mcp2 = MCP23017(bus2); mcp2.init()
     inv = Intake(mcp2); inv.setup(); inv.take_in()
-    check("MECHANISM_INVERTED flips the intake's IN pins, not the commanded sign",
-          bus2.pin(8) == 0 and bus2.pin(9) == 1 and inv.motors["intake"].duty() > 0
-          and bus2.pin(10) == 1)
+    check("flipping MECHANISM_INVERTED swaps the intake's IN pins, not the commanded sign",
+          bus2.pin(8) == 1 - IN_F and bus2.pin(9) == IN_F and inv.motors["intake"].duty() > 0
+          and bus2.pin(10) == ST_F)
 check("fraction() clamps to 0..1", fraction(-0.4) == 0.0 and fraction(1.7) == 1.0
       and fraction(0.25) == 0.25)
 check("check_fractions() is clean with the shipped values", constants.check_fractions() == [])
@@ -258,10 +264,10 @@ check("seven states: the six proposed plus HANDOFF",
 sched = Scheduler(); sched.set_enabled(True); tel = FakeTelemetry()
 bus = FakeMCPBus(); mcp = MCP23017(bus); mcp.init()
 it = Intake(mcp); it.setup(); sched.register_subsystem(it)
-sm = RobotStateMachine(sched, it, tel)
-check("starts EMPTY, and R2 may intake", sm.state == EMPTY and sm.can_intake())
+sm = RobotStateMachine(sched, it, telemetry=tel)
+check("starts EMPTY, and L2 may intake", sm.state == EMPTY and sm.can_intake())
 sm.coral_detected()
-check("a flagged coral: EMPTY -> HANDOFF, pickup reverse scheduled, R2 locked out",
+check("a flagged coral: EMPTY -> HANDOFF, pickup reverse scheduled, L2 locked out",
       sm.state == HANDOFF and sched.is_scheduled(sm.pickup_reverse) and not sm.can_intake())
 check("...and the transition is logged", any("EMPTY -> HANDOFF" in m for _, m in tel.logs))
 for _ in range(60): CLOCK.advance(TICK); sched.run()
@@ -276,7 +282,7 @@ check("reset: back to EMPTY and the reverse cancelled",
       sm.state == EMPTY and not sched.is_scheduled(sm.pickup_reverse))
 
 # ================================================== the whole robot, live
-print("\n== the whole robot: R2, R1, D-pad down, cradle, failsafe ==")
+print("\n== the whole robot: L2, L1, D-pad down, cradle, failsafe ==")
 import robot_container
 robot_container.I2C = lambda *a, **k: FakeMCPBus()
 import main
@@ -313,7 +319,7 @@ INTAKE = (constants.INTAKE_SPEED, constants.STRAIGHTINATOR_SPEED)
 REVERSE = (-constants.PICKUP_REVERSE_INTAKE_SPEED, -constants.PICKUP_REVERSE_STRAIGHTINATOR_SPEED)
 UNJAM = (-constants.UNJAM_INTAKE_SPEED, -constants.UNJAM_STRAIGHTINATOR_SPEED)
 STOP = (0.0, 0.0)
-R2, R1, DOWN = "intake_coral", "unjam_coral", "reset_state"
+L2, L1, DOWN = "intake_coral", "unjam_coral", "reset_state"
 
 def until(cond, limit=200, **kw):
     for i in range(limit):
@@ -350,51 +356,52 @@ tick(enabled=True)
 check("link back: enabled and blinking again, starting dark", robot.enabled
       and lights[0]._pin.value() == 0)
 
-# --- R2 intake ---
+# --- L2 intake ---
 settle()
-tick(held={R2})
-check("R2 held: intake + straightinator forward at the INTAKE speeds %s" % (duties(),),
+tick(held={L2})
+check("L2 held: intake + straightinator forward at the INTAKE speeds %s" % (duties(),),
       duties() == INTAKE and rc.intake.mode == "intake")
 tick(held=())
-check("R2 released: both stop", duties() == STOP)
+check("L2 released: both stop", duties() == STOP)
 
-# --- coral arrives while R2 is held ---
+# --- coral arrives while L2 is held ---
 settle()
-tick(held={R2})
-n = until(lambda: rc.state_machine.state == HANDOFF, held={R2}, light=5000)
-check("coral shadow with R2 held: state EMPTY -> HANDOFF (%s ticks)" % n,
+tick(held={L2})
+n = until(lambda: rc.state_machine.state == HANDOFF, held={L2}, light=5000)
+check("coral shadow with L2 held: state EMPTY -> HANDOFF (%s ticks)" % n,
       rc.state_machine.state == HANDOFF)
-check("...and the pickup reverse overrides R2 at once: intake %.1f / straightinator %.1f backwards %s"
+check("...and the pickup reverse overrides L2 at once: intake %.1f / straightinator %.1f backwards %s"
       % (constants.PICKUP_REVERSE_INTAKE_SPEED, constants.PICKUP_REVERSE_STRAIGHTINATOR_SPEED, duties()),
       duties() == REVERSE and rc.intake.mode == "pickup_reverse")
 started = rc.state_machine.pickup_reverse._start
-remaining = started + constants.PICKUP_REVERSE_MS - CLOCK()
-tick(held={R2}, n=remaining // TICK - 1)
-check("still reversing just before PICKUP_REVERSE_MS, R2 still held", duties() == REVERSE)
-tick(held={R2})
-check("reverse ends after exactly PICKUP_REVERSE_MS", duties() == STOP
-      and CLOCK() - started == constants.PICKUP_REVERSE_MS)
-tick(held={R2}, n=50)
-check("R2 still held after the reverse: intake does NOT resume", duties() == STOP)
-tick(held=()); tick(held={R2}, n=5)
-check("a fresh R2 press while in HANDOFF is ignored (one coral at a time)",
+# It ends on the first 20ms tick at or past PICKUP_REVERSE_MS.
+end_ticks = -(-constants.PICKUP_REVERSE_MS // TICK)
+tick(held={L2}, n=end_ticks - 1 - (CLOCK() - started) // TICK)
+check("still reversing just before PICKUP_REVERSE_MS, L2 still held", duties() == REVERSE)
+tick(held={L2})
+check("reverse ends on the first tick at or past PICKUP_REVERSE_MS", duties() == STOP
+      and CLOCK() - started == end_ticks * TICK)
+tick(held={L2}, n=50)
+check("L2 still held after the reverse: intake does NOT resume", duties() == STOP)
+tick(held=()); tick(held={L2}, n=5)
+check("a fresh L2 press while in HANDOFF is ignored (one coral at a time)",
       duties() == STOP and rc.state_machine.state == HANDOFF)
 
 # --- D-pad down ---
-tick(held={R2, DOWN}); tick(held={R2})
+tick(held={L2, DOWN}); tick(held={L2})
 check("D-pad down: back to EMPTY", rc.state_machine.state == EMPTY)
-check("...R2 held across the reset does not start on its own", duties() == STOP)
-tick(held=(), light=30000, n=30); tick(held={R2})
-check("...press R2 again: intaking", duties() == INTAKE)
+check("...L2 held across the reset does not start on its own", duties() == STOP)
+tick(held=(), light=30000, n=30); tick(held={L2})
+check("...press L2 again: intaking", duties() == INTAKE)
 tick(held=())
 
-# --- R2 pressed during the reverse ---
+# --- L2 pressed during the reverse ---
 settle()
 until(lambda: rc.state_machine.state == HANDOFF, light=5000)
-check("coral pushed in by hand (no R2): still flagged, still reversed", duties() == REVERSE)
-tick(held={R2}, n=10)
-check("R2 pressed DURING the reverse cannot cut it short", duties() == REVERSE)
-tick(held={R2}, n=60)
+check("coral pushed in by hand (no L2): still flagged, still reversed", duties() == REVERSE)
+tick(held={L2}, n=10)
+check("L2 pressed DURING the reverse cannot cut it short", duties() == REVERSE)
+tick(held={L2}, n=60)
 check("...and gets nothing after it either (not EMPTY)", duties() == STOP)
 tick(held=())
 
@@ -407,33 +414,33 @@ check("D-pad down mid-reverse: reverse cancelled at once, EMPTY",
       duties() == STOP and rc.state_machine.state == EMPTY)
 tick(held=())
 
-# --- R1 unjam ---
+# --- L1 unjam ---
 settle()
 rc.state_machine.coral_detected()       # put the robot in HANDOFF
 tick(n=60)                              # let that reverse finish
-tick(held={R1})
-check("R1 held: unjam backwards at the UNJAM speeds, even in HANDOFF %s" % (duties(),),
+tick(held={L1})
+check("L1 held: unjam backwards at the UNJAM speeds, even in HANDOFF %s" % (duties(),),
       duties() == UNJAM and rc.intake.mode == "unjam")
 tick(held=())
-check("R1 released: stops", duties() == STOP)
+check("L1 released: stops", duties() == STOP)
 
 settle()
-tick(held={R2}); tick(held={R2, R1})
-check("R1 beats R2: pressing R1 while intaking switches to unjam", duties() == UNJAM)
-tick(held={R2})
-check("...releasing R1 stops; the R2 that was interrupted needs a fresh press", duties() == STOP)
+tick(held={L2}); tick(held={L2, L1})
+check("L1 beats L2: pressing L1 while intaking switches to unjam", duties() == UNJAM)
+tick(held={L2})
+check("...releasing L1 stops; the L2 that was interrupted needs a fresh press", duties() == STOP)
 tick(held=())
-tick(held={R1}); tick(held={R1, R2}, n=5)
-check("R2 pressed while R1 is unjamming cannot take over", duties() == UNJAM)
-tick(held={R2}, n=2)   # bindings are polled in order, so one tick (20ms) late
-check("...R1 released with R2 still held: R2 gets its turn", duties() == INTAKE)
+tick(held={L1}); tick(held={L1, L2}, n=5)
+check("L2 pressed while L1 is unjamming cannot take over", duties() == UNJAM)
+tick(held={L2}, n=2)   # bindings are polled in order, so one tick (20ms) late
+check("...L1 released with L2 still held: L2 gets its turn", duties() == INTAKE)
 tick(held=())
 
 settle()
 until(lambda: rc.state_machine.state == HANDOFF, light=5000)
-tick(held={R1}, n=5)
-check("R1 pressed during the pickup reverse waits for it", duties() == REVERSE)
-tick(held={R1}, n=50)
+tick(held={L1}, n=5)
+check("L1 pressed during the pickup reverse waits for it", duties() == REVERSE)
+tick(held={L1}, n=50)
 check("...then takes over while still held", duties() == UNJAM)
 tick(held=())
 
@@ -474,13 +481,19 @@ sys.path.insert(0, os.path.join(ROOT, "pc"))
 from input.bindings import Bindings
 class Snap:
     def __init__(s, buttons): s.axes, s.buttons = {}, buttons
-for button, action in (("r2_button", R2), ("r1", R1), ("dpad_down", DOWN)):
+# Which physical button does what is the driver's choice (bindings.json),
+# so read it from there rather than hard-coding it here.
+import json
+ACTIONS = json.load(open(os.path.join(ROOT, "pc/input/bindings.json")))["actions"]
+BUTTON_FOR = dict((action, button) for button, action in ACTIONS.items())
+for action in (L2, L1, DOWN):
+    button = BUTTON_FOR.get(action)
     b = Bindings(os.path.join(ROOT, "pc/input/bindings.json"))
-    held, pressed, _ = b.actions_from(Snap({button: True}))
+    held, pressed, _ = b.actions_from(Snap({button: True}) if button else Snap({}))
     check("%s -> %s" % (button, action), held == [action] and pressed == [action])
-check("the Pico binds all three", all(a in rc._bindings for a in (R2, R1, DOWN)))
-check("R2 and R1 are HELD bindings, D-pad down a PRESS",
-      rc._bindings[R2][0] == "held" and rc._bindings[R1][0] == "held"
+check("the Pico binds all three", all(a in rc._bindings for a in (L2, L1, DOWN)))
+check("L2 and L1 are HELD bindings, D-pad down a PRESS",
+      rc._bindings[L2][0] == "held" and rc._bindings[L1][0] == "held"
       and rc._bindings[DOWN][0] == "pressed")
 
 print("\n" + "=" * 54)

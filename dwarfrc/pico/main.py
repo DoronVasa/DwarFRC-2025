@@ -32,6 +32,8 @@ from command_based import scheduler as scheduler_module
 from control_state import ControlState
 from hal.motor import Motor
 from hal.signal_light import SignalLight
+import routines
+from commands.routine import check_routines
 from robot_container import RobotContainer
 from telemetry import Telemetry
 
@@ -93,8 +95,11 @@ class Robot:
         t.add_provider(self.scheduler.telemetry)
 
     def read_battery(self):
-        # No divider wired yet - see constants.BATTERY_ADC_PIN.
-        return None
+        """Pack voltage from the INA226's VBUS (it taps the pack directly)."""
+        ina = self.container.ina226
+        if ina is None or not ina.healthy or ina.bus_v is None:
+            return None
+        return round(ina.bus_v, 2)
 
     def setup(self):
         # The RSL goes solid ("on and disabled") before anything else, so
@@ -109,7 +114,9 @@ class Robot:
         # that would not otherwise announce themselves.
         for warning in (constants.check_pin_claims()
                         + constants.check_pwm_conflicts()
-                        + constants.check_fractions()):
+                        + constants.check_fractions()
+                        + check_routines(routines.POSES, routines.HANDOFF,
+                                         routines.SCORE)):
             self.telemetry.log("WARN", warning)
 
         # Builds the I2C bus and the MCP23017 direction expander, then the

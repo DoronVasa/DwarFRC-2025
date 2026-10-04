@@ -50,6 +50,11 @@ class TelemetryView(QWidget):
         # hangs off. See constants.py "cradle".
         self.plot_cradle = self._make_plot(
             "Cradle light (white) / ambient (green) / drop line (red)")
+        # Elevator tuning: homing ends when this holds above
+        # HOMING_CURRENT_A for HOMING_CURRENT_MS; anything else above
+        # SAFETY_CURRENT_A for SAFETY_CURRENT_MS faults the elevator.
+        self.plot_elevator = self._make_plot(
+            "Elevator servo current (A, orange) / position (counts, blue)")
 
         self.s_loop = _Series(self.plot_loop, "#4aa3df", "loop_hz")
         self.s_battery = _Series(self.plot_battery, "#e0a33e", "battery_v")
@@ -57,20 +62,39 @@ class TelemetryView(QWidget):
         self.s_cradle = _Series(self.plot_cradle, "#e8e8e8", "cradle_raw")
         self.s_ambient = _Series(self.plot_cradle, "#7fc36b", "cradle_ambient")
         self.s_line = _Series(self.plot_cradle, "#c25b5b", "cradle_line")
+        self.s_current = _Series(self.plot_elevator, "#e0a33e", "elevator_current")
+        # Position shares the plot on a second axis: counts and amps differ
+        # by two orders of magnitude.
+        self._pos_view = pg.ViewBox()
+        self.plot_elevator.showAxis("right")
+        self.plot_elevator.scene().addItem(self._pos_view)
+        self.plot_elevator.getAxis("right").linkToView(self._pos_view)
+        self._pos_view.setXLink(self.plot_elevator)
+        self.plot_elevator.getViewBox().sigResized.connect(
+            lambda: self._pos_view.setGeometry(
+                self.plot_elevator.getViewBox().sceneBoundingRect()))
+        self._pos_curve = pg.PlotCurveItem(pen=pg.mkPen("#4aa3df", width=2))
+        self._pos_view.addItem(self._pos_curve)
+        self._pos_t = deque(maxlen=HISTORY)
+        self._pos_v = deque(maxlen=HISTORY)
 
         plots = QVBoxLayout()
         plots.addWidget(self.plot_loop)
         plots.addWidget(self.plot_battery)
         plots.addWidget(self.plot_heading)
         plots.addWidget(self.plot_cradle)
+        plots.addWidget(self.plot_elevator)
 
         self.indicators = {}
         grid_box = QGroupBox("State")
         self.grid = QGridLayout(grid_box)
         for i, key in enumerate((
             "enabled", "failsafe", "link_ok", "wifi", "wifi_rssi",
-            "robot_state", "intake_mode", "cradle_flag", "cradle_drop",
-            "cradle_dark", "cradle_count",
+            "robot_state", "routine", "at_pose", "intake_mode",
+            "elevator_homed", "elevator_fault", "elevator_pos",
+            "elevator_target", "elevator_current", "ina_ok", "ina_clipped",
+            "arm_angle", "gripper_duty",
+            "cradle_flag", "cradle_drop", "cradle_dark", "cradle_count",
             "field_oriented", "field_frame_active",
             "field_forward_deg", "heading_rel_deg",
             "mag_ok", "mag_field", "mcp_ok", "mcp_errors",
@@ -112,6 +136,11 @@ class TelemetryView(QWidget):
         self.s_cradle.add(t_s, msg.get("cradle_raw"))
         self.s_ambient.add(t_s, msg.get("cradle_ambient"))
         self.s_line.add(t_s, msg.get("cradle_line"))
+        self.s_current.add(t_s, msg.get("elevator_current"))
+        if msg.get("elevator_pos") is not None:
+            self._pos_t.append(t_s)
+            self._pos_v.append(float(msg["elevator_pos"]))
+            self._pos_curve.setData(list(self._pos_t), list(self._pos_v))
 
         merged = dict(msg)
         merged.update(msg.get("state", {}))
@@ -124,7 +153,7 @@ class TelemetryView(QWidget):
     def _render(key, value):
         if isinstance(value, bool):
             colour = "#7fc36b" if value else "#c25b5b"
-            if key in ("failsafe", "cradle_dark"):
+            if key in ("failsafe", "cradle_dark", "ina_clipped"):
                 colour = "#c25b5b" if value else "#7fc36b"
             if key == "cradle_flag":
                 # A coral, not a fault: amber while one is in the cradle.
@@ -140,6 +169,12 @@ class TelemetryView(QWidget):
         if isinstance(value, list):
             return ", ".join(str(v) for v in value) if value else \
                 '<span style="color:#666;">-</span>'
+        if key == "elevator_fault":
+            # None is the good case here, and a fault must be impossible
+            # to miss: it waits for D-pad up.
+            if value is None:
+                return '<b style="color:#7fc36b;">NONE</b>'
+            return '<b style="color:#c25b5b;">%s - D-pad up</b>' % value
         if value is None:
             return '<span style="color:#666;">n/a</span>'
         return str(value)

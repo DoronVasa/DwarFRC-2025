@@ -15,10 +15,23 @@ if not hasattr(_t, "sleep_ms"):
 class Pin:
     OUT = 1
     IN = 0
-    def __init__(self, n, mode=None, value=0): self.n = n; self._v = value
+    PULL_UP = 1
+    PULL_DOWN = 2
+    IRQ_RISING = 4
+    IRQ_FALLING = 8
+    def __init__(self, n, mode=None, pull=None, value=None):
+        self.n = n; self.mode = mode; self.handler = None; self.hard = None
+        self.pull = pull if mode == Pin.IN else None
+        if mode == Pin.IN:           # an input idles where its pull puts it
+            self._v = 1 if pull == Pin.PULL_UP else 0
+        else:                        # Pin(n, OUT, value) or Pin(n, OUT, value=v)
+            v = value if value is not None else pull
+            self._v = v or 0
     def value(self, v=None):
         if v is None: return self._v
         self._v = v
+    def irq(self, handler=None, trigger=None, hard=False):
+        self.handler = handler; self.trigger = trigger; self.hard = hard
 
 
 class PWM:
@@ -29,6 +42,9 @@ class PWM:
     def duty_u16(self, d=None):
         if d is None: return self._duty
         self._duty = d
+    def duty_ns(self, ns=None):
+        if ns is None: return getattr(self, "_ns", 0)
+        self._ns = ns
     def deinit(self): self._duty = 0
 
 

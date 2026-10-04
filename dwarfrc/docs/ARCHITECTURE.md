@@ -5,9 +5,10 @@ harness. The rewire is finished (rev 2026-10, as built, and first power-up
 passed) and the drivetrain works on it** — the pin map and the MCP23017
 direction pins are done (§15) and the robot drives correctly (2026-10b).
 The coral path (intake, straightinator, cradle), the state machine and the
-RSL are written and host-tested but not yet run on the robot (§17). §14
-lists what else must change, and `ROADMAP.md` Phase 3 is that work in
-order. The
+RSL run on the robot (§17). The scoring end - elevator, arm, gripper,
+homing, the safety latch and the routines - is written and host-tested
+but not yet run on the robot (§18). §14 lists what the rewire changed,
+and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
 left to drift — see `ROADMAP.md` for what's built vs. planned.
@@ -281,10 +282,10 @@ subsystem adds its own keys without this file's structure changing.
   "actions_unbound": {}
 }
 ```
-`battery_v` and `heading_deg` are `null` until the hardware exists: no
-divider is wired to an ADC pin, and the MAG3110 read loop is Phase 2.
-They are present-but-null rather than absent so the PC's plots have a
-stable schema to bind to.
+`battery_v` is the pack voltage from the INA226's VBUS input (§18) and
+`heading_deg` comes from the MAG3110; each is `null` while its sensor is
+not answering. They are present-but-null rather than absent so the PC's
+plots have a stable schema to bind to.
 
 **Log** (event-driven, sent as they occur, rate-limited to ~50/s with
 drop-oldest on overflow so a burst can't starve telemetry):
@@ -606,7 +607,7 @@ the same bug — it is a separate, unsolved one.
 
 `docs/hardware/pinout.csv` rev 2026-10 is **as built** — the harness in
 front of you. Items 1 and 2 are **done** (2026-10, see §15); the rest are
-not. In order:
+not, except where marked done below. In order:
 
 1. ~~**`constants.py` pin numbers**~~ — **done.** Every motor PWM pin
    moved; the drivetrain PWM pins are now GP2/GP19/GP4/GP5 (front right
@@ -621,16 +622,17 @@ not. In order:
    coasts if both are low), so `Motor.stop()` and the whole failsafe path
    stay entirely on Pico-native pins and keep working even if the I2C bus
    dies.
-3. **New subsystems** — intake, straightinator, elevator, gripper arm,
-   plus the RSL and status LED. None exist yet.
-4. **Servo support** — no servo HAL exists. The two elevator servos are
+3. ~~**New subsystems**~~ — **done except the status LEDs.** Intake,
+   straightinator and the RSL in step 1 (§17); elevator, arm and gripper
+   in step 2 (§18).
+4. ~~**Servo support**~~ — **done** (`hal/servo.py`, §18). The two elevator servos are
    continuous-rotation (so they take a *speed*, not an angle) while the
    arm servo is a positional 9g (which takes an angle). They should not
    share one class. They are also on different supplies now (elevator on
    2S, arm on the BEC), which does not change the signal — 50Hz, 1–2ms,
    3.3V logic either way — but does change how fast the elevator servos
    actually turn for a given pulse.
-5. **`MOTORS` grows past the drivetrain.** `constants.MOTORS` is
+5. ~~**`MOTORS` grows past the drivetrain.**~~ — **done** (§17). `constants.MOTORS` was
    currently drivetrain-only and is consumed by `build_drive_motors()`;
    splitting drivetrain from mechanism motors is cleaner than one flat
    dict.
@@ -644,6 +646,8 @@ not. In order:
    comparable within a rail. Speed matching itself is unaffected — it is
    a ratio between two motors on the same rail.
 7. **INA226: elevator current only — settled, and it shapes the driver.**
+   **Done** (`hal/ina226.py`, §18): all three points below are how it was
+   built.
    The shunt goes in series with the 2S feed to the elevator servos and
    carries nothing else; VBUS taps the pack directly for voltage. The
    drivetrain is deliberately outside the shunt path, because a shunt
@@ -848,7 +852,10 @@ the RIGHT TB6612 was never at fault — GP3 was the whole story.
 ## 17. Coral path, state machine and RSL (Phase 3, step 1)
 
 Behaviour specified by the human before any code was written (2026-10);
-the decisions and the reasons behind them are recorded here.
+the decisions and the reasons behind them are recorded here. After the
+first drive test the human moved intake and unjam from R2/R1 to **L2/L1**
+(muscle memory) and tuned the speeds, reverse time and drop fraction in
+`constants.py`; the text below uses the current buttons.
 
 ### The RSL, and the onboard LED as its twin
 
@@ -873,8 +880,9 @@ onboard LED does exactly the same thing at exactly the same time.
   roboRIO generates the blink inside its closed FPGA image. WPILib's
   open-source HAL has no number either (checked 2026-10: the SystemCore
   and simulation `HAL_GetRSLState` are stubs). Community advice is to film
-  a real RSL and count frames. `RSL_ON_MS` / `RSL_OFF_MS` are therefore
-  500 / 500 (1 Hz) until someone measures a real one.
+  a real RSL and count frames. `RSL_ON_MS` / `RSL_OFF_MS` started at
+  500 / 500 (1 Hz) and are 200 / 200 since the human's tuning commit of
+  2026-10 - a guess either way until someone measures a real one.
 
 ### Intake and straightinator: one subsystem
 
@@ -896,12 +904,12 @@ Source of truth: the docstring of `commands/coral_commands.py`. In short:
 
 | Situation | Result |
 |---|---|
-| Coral flagged while R2 intakes | The pickup reverse interrupts R2 |
-| R2 pressed during the pickup reverse | Ignored - the reverse is not interruptible |
-| R2 still held when the reverse ends | No resume: an interrupted held binding needs a fresh press, and the robot is no longer EMPTY anyway |
-| R2 pressed in any state but EMPTY | Ignored (one coral at a time) |
-| R1 and R2 together | R1 wins - unjam is not interruptible |
-| R1 pressed during the pickup reverse | Waits for the reverse, then takes over |
+| Coral flagged while L2 intakes | The pickup reverse interrupts L2 |
+| L2 pressed during the pickup reverse | Ignored - the reverse is not interruptible |
+| L2 still held when the reverse ends | No resume: an interrupted held binding needs a fresh press, and the robot is no longer EMPTY anyway |
+| L2 pressed in any state but EMPTY | Ignored (one coral at a time) |
+| L1 and L2 together | L1 wins - unjam is not interruptible |
+| L1 pressed during the pickup reverse | Waits for the reverse, then takes over |
 | D-pad down | Always: from any state, enabled or not, mid-reverse included |
 
 The held-binding detail is load-bearing and now documented on
@@ -926,12 +934,12 @@ mid-handoff, or a grab misses, the state machine is the only record that
 a coral is waiting.
 
 Implemented in step 1: `EMPTY -> HANDOFF` on a flag, the pickup reverse on
-every flag whatever the state, R2 only in EMPTY, and `reset()` (D-pad
+every flag whatever the state, L2 only in EMPTY, and `reset()` (D-pad
 down) cancelling everything the machine started. The state survives
 disable on purpose: disabling the robot does not move the coral. Step 2
-adds `HANDOFF -> CORAL_IN_GRIPPER` (the handoff routine, restarted if the
-robot is re-enabled in HANDOFF) and the L1-L4 transitions. Until then a
-flagged coral leaves the robot in HANDOFF until D-pad down.
+added `HANDOFF -> CORAL_IN_GRIPPER` (the handoff routine, restarted after
+the homing that follows a re-enable) and every L1-L4 transition - the
+complete table is in §18.
 
 ### Cradle detection: a drop against ambient, not a threshold
 
@@ -977,10 +985,251 @@ which is the tuning view for the cradle.
 pico/state_machine.py           # the 7-state machine
 pico/subsystems/intake.py       # intake + straightinator
 pico/subsystems/cradle.py       # DropDetector + Cradle subsystem
-pico/commands/coral_commands.py # R2 / R1 / pickup reverse / reset
+pico/commands/coral_commands.py # L2 / L1 / pickup reverse / reset
 pico/hal/signal_light.py        # RSL + onboard LED
 pico/hal/light_sensor.py        # median-filtered ADC read
 tools/test_coral.py             # unit + whole-robot tests for all of it
 tools/fakes.py                  # shared test doubles
 ```
 
+
+## 18. Elevator, arm, gripper and routines (Phase 3, step 2)
+
+The scoring end. Behaviour specified by the human in writing before any
+code (2026-10, "Claude Elevator Prompt"), with their Arduino bench sketch
+(`Pose_Playback.ino`) as the starting point: its decoder, closed loop and
+homing numbers carry over unchanged, so a count or a current means on the
+robot what it meant on the bench. Where the spec was silent, the decision
+taken is listed at the end of this section for the human to confirm.
+
+### Hardware model
+
+- **Elevator servos** (2x TK320MG, continuous rotation, 2S, through the
+  INA226 shunt). A continuous servo's pulse sets *speed*: the stop pulse
+  is stop, stop ± `ELEVATOR_SERVO_RANGE_US` is full speed. The two face
+  each other, so one runs mirrored (`ELEVATOR_SERVO_INVERTED`), and each
+  has its own trimmable stop pulse (`ELEVATOR_SERVO_STOP_US`).
+  `ContinuousServo` is a `Motor`, so `Motor.stop_all()` - DISABLED, the
+  link watchdog, every crash handler - zeroes it like any other motor.
+  **"Stopped" means the stop pulse, never "no pulse"**: a digital servo
+  that loses its signal may keep doing what it was last told. Positive
+  elevator speed is UP.
+- **Encoder** (mouse scroll wheel, GP18/GP20). Decoded exactly as the
+  bench sketch did: every valid Gray-code transition counts ±1, a
+  two-state jump (a missed edge) counts nothing and is reported as
+  `elevator_skipped`. It runs in a **hard** pin interrupt, because a soft
+  one waits for the Python VM and a garbage collection can make it drop
+  edges; the price is a handler that must never allocate. The RP2350's
+  PIO decoder needs adjacent pins, which these are not.
+- **INA226.** Current is computed from the raw shunt-voltage register
+  divided by `INA226_SHUNT_OHMS`, not from the chip's CURRENT register,
+  whose calibration value can be wrong or lost and then reads a confident
+  wrong number. Full scale is ±81.92 mV, so the stock 0.1 Ω "R100" shunt
+  (the one the bench sketch ran with) pins at 0.82 A; a pinned reading
+  is flagged `ina_clipped`, and `check_fractions()` warns at boot if a
+  current threshold is at or above the clip (it could never trip). A
+  failed read marks the sensor unhealthy and it is retried at most every
+  `INA226_RETRY_MS`. Pack voltage (VBUS) is now the `battery_v` telemetry.
+- **Arm** (TowerPro 9g, positional, 5 V BEC). The pulse sets an angle,
+  mapped like Arduino's `Servo.write()` (544-2400 µs over 0-180°) so the
+  bench angles carry over. There is no position feedback, so routines get
+  an arm *speed* by walking the commanded angle toward the target at
+  `speed x ARM_MAX_DEG_PER_S`, and "arrived" means the command reached the
+  target `ARM_SETTLE_MS` ago. The arm is **limp from power-on until its
+  first command**, and that first command jumps straight to the target
+  (where it physically is, is unknown) with a full sweep's time allowed.
+  Stopping means holding: while disabled nothing new is sent, and a
+  positional servo holds its last angle.
+- **Gripper** (roller, GRIPPER TB6612 channel A). Signed speed: + pulls a
+  coral in, - pushes it out. `MECHANISM_INVERTED["gripper"]` fixes wiring.
+
+### Closed loop and holding
+
+The bench sketch's controller, unchanged: within
+`ELEVATOR_TOLERANCE_COUNTS` the servos stop; otherwise speed is the error
+over `ELEVATOR_PROP_BAND_COUNTS`, clamped to ±1, scaled by the move's
+speed cap, and never below `ELEVATOR_MIN_DRIVE` (stiction). Holding is the
+same loop: `HoldCommand` is the scoring end's default command, so whenever
+nothing else owns it the elevator is pushed back to its target if it
+sags. Every command that moves the scoring end requires all three of
+elevator, arm and gripper, so exactly one is in charge at any moment: a
+routine, homing, a pose move, or Hold.
+
+### Homing
+
+`HomeCommand`: the arm goes to `HOMING_ARM_ANGLE` (or
+`HOMING_ARM_ANGLE_WITH_CORAL` when the robot is in any state but EMPTY)
+and **only once it has arrived** does the elevator drive down at
+`HOMING_SPEED`. The bottom is a current spike: at or above
+`HOMING_CURRENT_A` continuously for `HOMING_CURRENT_MS`. Then the servos
+stop and that encoder count becomes 0. No spike within
+`HOMING_TIMEOUT_MS` faults the elevator, and homing refuses to start
+without a working current sensor (it could never find the bottom).
+
+It runs on every enable, after every scoring routine, and on D-pad up in
+any state. Afterwards a robot holding a coral (CORAL_IN_GRIPPER, L1-L4)
+goes to CORAL_IN_GRIPPER, HANDOFF restarts its handoff (still waiting out
+`HANDOFF_DELAY_MS` if the coral was flagged mid-homing), and EMPTY stays
+EMPTY - each in its pose. While homing runs, level and score buttons are
+refused and D-pad down changes the state but does not cut it short.
+
+### The safety latch
+
+Outside homing, current at or above `SAFETY_CURRENT_A` for
+`SAFETY_CURRENT_MS` means the elevator is jammed or over-travelled.
+`Elevator.trip()` stops the servos on that tick, forgets home and latches
+`elevator_fault` with the first reason (the root cause). The same latch
+catches everything else that leaves the elevator unable to sense its
+limits or reach its targets:
+
+| Fault | Why it latches |
+|---|---|
+| current spike while moving or holding | jam or over-travel - the spec's failsafe |
+| no current reading for `INA226_STALE_MS` while moving | no limit sensing means no moving (§14 item 7) |
+| homing without a healthy INA226 | it could never find the bottom |
+| homing with no spike within `HOMING_TIMEOUT_MS` | wrong direction, or a threshold it cannot reach |
+| a routine step not done within its timeout | it is not getting where it is told |
+
+While it is latched **nothing on the scoring end moves**: the servos sit
+at their stop pulse, the arm is frozen where it was (Hold stops walking
+it), level and score buttons are refused with "the elevator is not
+ready", and **re-enabling does not re-home** - the operator is told
+instead. Only D-pad up clears it, and it homes straight after (pressed
+while disabled, it clears the fault and homing runs on enable). Nothing
+clears it automatically, as the spec asks.
+
+### Routines: a table of steps
+
+A routine is a list of `Step`s; each step is one moment of synchronized
+motion. Everything a step names starts together, and the step is over
+when everything it named has arrived and at least `time_ms` has passed.
+
+```python
+Step(elevator=10, elevator_speed=1.0, arm=0, arm_speed=1.0, gripper=0.0)
+```
+
+Fields: `elevator` (counts), `elevator_speed` (0..1 cap), `arm` (deg),
+`arm_speed` (0..1), `gripper` / `intake` / `straightinator` (-1..1),
+`time_ms`, `timeout_ms`. **A field left out keeps doing what it was
+doing:** the elevator keeps holding its last target, the gripper keeps
+spinning.
+One executor, `RoutineCommand`, plays them all: one definition of
+"arrived", one timeout rule (`ELEVATOR_MOVE_TIMEOUT_MS + time_ms` unless
+the step says otherwise; a timeout faults the elevator), one progress
+readout (`routine` telemetry, e.g. `handoff 2/3`). Ended early - faulted or
+interrupted - it stops the gripper and anything else it started; finished
+normally, its last outputs stand until the next command, and every
+routine the state machine runs is followed by a pose or by homing, which
+set them.
+
+**Why a table, not WPILib composition.** The human left the structure open
+and asked for routines that are easy to add, change and remove, with
+control of every element. `Sequence(Parallel(Elev(10, 1), Arm(0, 1)),
+...)` is more general, but for these routines it is worse to live with: a
+table reads one line per moment with every field named, so tuning a speed
+is changing one number; "what does the gripper do in the next step" has
+one answer (unchanged unless the step says so) instead of depending on
+whether a member command ends; and one executor gives every routine the
+same arrival, timeout, fault and progress behaviour. Nothing is lost:
+`RoutineCommand` is an ordinary `Command` and composes with the
+scheduler's groups if a table ever cannot say something.
+
+All the numbers live in **`pico/routines.py`**, the file to edit: a
+`Pose(elevator, arm)` per resting state, `HANDOFF`, and `SCORE` (one
+routine per level). A plain transition between resting states is a
+one-step move to the new pose at `POSE_ELEVATOR_SPEED` /
+`POSE_ARM_SPEED`, with the gripper at `GRIPPER_HOLD_SPEED` in the coral
+states and off in EMPTY. `check_routines()` checks every pose and step
+against the elevator's travel and the arm's limits at boot (and the host
+tests require it clean).
+
+### The state machine, complete
+
+`state_machine.py`. The state changes when the robot *commits* to a
+transition - pressing Triangle makes the state L4 while the elevator is
+still climbing - and score waits until the pose is actually reached.
+
+| From | Event | To | What runs |
+|---|---|---|---|
+| any | enable | unchanged until homing ends | homing (not if the elevator is faulted) |
+| EMPTY | cradle flags a coral | HANDOFF | pickup reverse at once; the handoff `HANDOFF_DELAY_MS` later |
+| HANDOFF | handoff routine done | CORAL_IN_GRIPPER | its pose |
+| CORAL_IN_GRIPPER | X / O / Square / Triangle | L1 / L2 / L3 / L4 | that level's pose |
+| L1-L4 | another level's button | that level | its pose |
+| L1-L4 | the same level's button again | CORAL_IN_GRIPPER | its pose |
+| L1-L4, at the pose | R2 (score) | EMPTY | that level's scoring routine, then homing, then EMPTY's pose |
+| any | D-pad up | after homing: as above | clears an elevator fault, homes |
+| any | D-pad down | EMPTY | cancels what the machine started (not homing); EMPTY's pose |
+| not EMPTY | cradle flags a coral | unchanged | pickup reverse only - a second coral is spat out |
+
+Refused, with the reason logged: a level button in EMPTY or HANDOFF, while
+homing or a routine runs, or with the elevator not homed or faulted (a
+level button during a plain pose move retargets it); score anywhere but a
+level, before the pose is reached, or with the elevator not ready.
+Disabled mid-routine, the state stays where it was - disabling does not
+move a coral - and the enable's homing picks it up: an interrupted
+handoff restarts from step 1, an interrupted score returns to
+CORAL_IN_GRIPPER (the coral may not have left).
+
+### Controls (`pc/input/bindings.json`)
+
+| Button | Action | Notes |
+|---|---|---|
+| X / O / Square / Triangle | `elevator_l1` .. `elevator_l4` | pressed again: back to CORAL_IN_GRIPPER |
+| R2 | `score` | only at a level's pose |
+| D-pad up | `home_elevator` | any state; also clears a fault while disabled |
+| D-pad down | `reset_state` | unchanged from step 1 |
+| L2 / L1 (held) | `intake_coral` / `unjam_coral` | moved from R2/R1 by the human after the first drive test |
+| R3 | `toggle_field_oriented` | moved here by the spec |
+
+The handoff has no button: it starts by itself `HANDOFF_DELAY_MS` after
+the cradle flags a coral (0 = at once, overlapping the pickup reverse).
+
+### Decided where the spec was silent - for the human to confirm
+
+1. **Routine format:** step tables (above).
+2. **Homing is arm first, then down** - never both at once - so the
+   carriage never descends with the arm somewhere it could hit.
+3. **The with-coral homing angle is used in every state but EMPTY,**
+   HANDOFF included: an interrupted handoff may have the coral half
+   grabbed.
+4. **A fault freezes the arm too,** not just the elevator; and the other
+   four faults in the table above use the same latch.
+5. **Re-enabling a faulted robot does not home it.** D-pad up is the only
+   way back, enabled or not.
+6. **"Pressing twice"** is read as pressing the current level's button
+   again (a quick double-tap does the same thing), and "the CORAL IN
+   CRADLE position" as CORAL_IN_GRIPPER - there is no cradle pose.
+7. **D-pad down does not cancel homing**; homing ends in EMPTY's pose
+   anyway.
+8. **`HANDOFF_DELAY_MS` = 300**, just after the 250 ms pickup reverse.
+9. **`GRIPPER_HOLD_SPEED` = 0**: the gripper is off while holding a coral.
+10. **`ELEVATOR_MOVE_TIMEOUT_MS` = 8000**, the bench sketch's value.
+11. **Not decided: a preloaded coral.** The robot boots EMPTY and nothing
+    can declare a coral already in the gripper at match start.
+
+### Telemetry added
+
+`elevator_pos`, `elevator_target`, `elevator_mode`, `elevator_homed`,
+`elevator_fault`, `elevator_current`, `elevator_speed`,
+`elevator_skipped`, `arm_angle`, `arm_target`, `gripper_duty`, `ina_ok`,
+`ina_clipped`, `ina_error`, `routine`, `at_pose`; `battery_v` now comes
+from the INA226. The driver station plots servo current against
+position, which is the tuning view for homing and the latch, and shows
+`elevator_fault` in red with "D-pad up" while it is latched.
+
+### Files added
+
+```
+pico/routines.py                    # poses + handoff + scoring routines: THE file to edit
+pico/subsystems/elevator.py         # closed loop, homing, the safety latch
+pico/subsystems/arm.py              # ramped positional servo, time-based arrival
+pico/subsystems/gripper.py          # the roller
+pico/commands/routine.py            # Pose, Step, Routine, RoutineCommand, check_routines
+pico/commands/elevator_commands.py  # HomeCommand, HoldCommand, RequestCommand
+pico/hal/servo.py                   # ContinuousServo (a Motor), PositionalServo
+pico/hal/quadrature.py              # hard-IRQ quadrature decoder
+pico/hal/ina226.py                  # servo current + pack voltage
+tools/test_elevator.py              # unit tests + the whole robot against a simulated elevator
+tools/elevator_bench.py             # on the Pico: jog, neutral trim, watch, arm, home
+```

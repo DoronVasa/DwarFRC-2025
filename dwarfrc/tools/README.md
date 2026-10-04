@@ -11,6 +11,8 @@ python3 tools/test_drive.py    # kinematics, FOC, speed matching, TB6612,
                                # MCP23017 + I2C failure behaviour, boot, bench
 python3 tools/test_coral.py    # RSL, intake, cradle detector, state machine,
                                # and the whole robot driven by control frames
+python3 tools/test_elevator.py # encoder, servos, INA226, elevator, arm, gripper,
+                               # routines, and the whole robot vs a simulated elevator
 ```
 
 They run from any directory and exit non-zero on a failure. Needs Python 3
@@ -24,19 +26,27 @@ fails if a single pin disagrees.
 
 `test_coral.py` builds the real `main.Robot` on a fake I2C bus and drives
 it tick by tick with control frames and a hand-moved clock, the way the PC
-would - so R1/R2/D-pad down, the cradle, the failsafe and the RSL are all
+would - so L1/L2/D-pad down, the cradle, the failsafe and the RSL are all
 exercised through the production control loop, not a re-implementation of
 it. Test doubles shared by the suites live in `fakes.py`.
+
+`test_elevator.py` does the same against a **simulated elevator**
+(`Plant`): every tick it reads the two servo pulses, moves a carriage
+between hard stops, turns the real quadrature decoder's pins to match, and
+puts stall current through a fake INA226 chip (`fakes.FakeINA226` on a
+`FakeBus`) when a servo pushes against something - so homing, the safety
+latch and every routine run end to end through the real drivers. Tests
+that change a tuning value do it with `patched(...)` and put it back.
 
 `test_drive.py` drives the motors through a fake MCP23017 on a fake I2C
 bus (`FakeMCPBus`), including a bus that dies mid-drive. That is where the
 two rules in `ARCHITECTURE.md` §15 are pinned down: `stop()` never needs
 the bus, and a motor whose direction write fails refuses to drive.
 
-`motor_bench.py` is different: it runs **on the Pico**, not the host. It
-drives one TB6612 channel directly with no scheduler, watchdog, inversion
-or speed matching, so a multimeter can separate software faults from
-wiring faults. Since rev 2026-10 it drives the IN pins through the
+`motor_bench.py` and `elevator_bench.py` are different: they run **on the
+Pico**, not the host. `motor_bench.py` drives one TB6612 channel directly
+with no scheduler, watchdog, inversion or speed matching, so a multimeter
+can separate software faults from wiring faults. Since rev 2026-10 it drives the IN pins through the
 MCP23017, so the expander has to answer first — `mb.bus()` checks all
 three I2C chips. Channels are named by motor (`'back_right'`) or as
 `'driver.channel'` (`'mech.a'`, `'mech.b'`, `'gripper.a'`), so the
@@ -48,4 +58,17 @@ mechanism motors can be checked before they have firmware. See
 # then, in the Shell:
 #   import motor_bench as mb
 >>> import motor_bench as mb; mb.pins()
+```
+
+`elevator_bench.py` is the bench sketch's manual jogging on the robot:
+the elevator servos, encoder, INA226 and arm driven through the same HAL
+classes the firmware uses, with no scheduler or state machine. Every jog
+stops on a current spike and is capped at 3 s. It is how §6d of
+`docs/SETUP.md` sets the stop trim, the directions, the homing current and
+the top of travel.
+
+```bash
+# In Thonny: Ctrl-C (stop main.py), right-click elevator_bench.py -> Upload to /
+>>> import elevator_bench as eb; eb.status()
+>>> eb.jog(0.3, 300)    # + = up; prints counts moved and peak current
 ```

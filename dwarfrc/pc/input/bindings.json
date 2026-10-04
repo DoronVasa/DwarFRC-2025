@@ -23,11 +23,17 @@
   },
   "actions": {
     "options": "reset_field_forward",
-    "triangle": "toggle_field_oriented",
+    "r3": "toggle_field_oriented",
     "create": "calibrate_heading",
     "l2_button": "intake_coral",
     "l1": "unjam_coral",
-    "dpad_down": "reset_state"
+    "dpad_down": "reset_state",
+    "dpad_up": "home_elevator",
+    "cross": "elevator_l1",
+    "circle": "elevator_l2",
+    "square": "elevator_l3",
+    "triangle": "elevator_l4",
+    "r2_button": "score"
   },
   "fallback_axis_map": {
     "left_x": 0,

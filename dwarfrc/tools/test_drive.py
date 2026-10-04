@@ -213,8 +213,9 @@ WIRING = {"front_left":  {"pwm":"GP2", "in1":"MCP GPA0", "in2":"MCP GPA1"},
 check("motors land on the rev 2026-10b pins (pinout.csv)",
       all(built[w].wiring == WIRING[w] for w in WIRING))
 built["back_right"].set(1.0)
-check("back_right forward drives GPA6 high, GPA7 low",
-      bus.pin(6)==1 and bus.pin(7)==0)
+fwd = 0 if constants.MOTOR_INVERTED["back_right"] else 1    # inversion swaps IN1/IN2
+check("back_right forward drives GPA6/GPA7 the way MOTOR_INVERTED says",
+      bus.pin(6)==fwd and bus.pin(7)==1-fwd)
 try:
     Motor._registry=[]
     build_drive_motors(); check("building the drivetrain without the expander fails loudly", False)
@@ -373,8 +374,14 @@ check("...logs the expander failure as an ERROR",
       any(lvl=="ERROR" and "MCP23017" in m for lvl, m in tel.logs))
 rc.drivetrain.drive(1.0, 0, 0)
 rc.intake.take_in()
-check("...and every motor refuses to drive (4 wheels + intake + straightinator)",
-      len(Motor.all())==6 and all(m._pwm.duty_u16()==0 for m in Motor.all()))
+rc.gripper.set(1.0)
+tb = [m for m in Motor.all() if isinstance(m, TB6612Motor)]
+servos = [m for m in Motor.all() if not isinstance(m, TB6612Motor)]
+check("...and every TB6612 motor refuses to drive (4 wheels, intake, straightinator, gripper)",
+      len(tb)==7 and all(m._pwm.duty_u16()==0 for m in tb))
+check("...the elevator servos sit at their stop pulse, and it is not homed",
+      len(servos)==2 and all(s.pulse_us == s.stop_us for s in servos)
+      and rc.elevator.homed is False)
 
 print("\n== motor_bench (host-side smoke test) ==")
 import motor_bench as mb

@@ -30,7 +30,7 @@ firmware, and the drivetrain's firmware predates the rewire.
 | Intake | 1x DC motor (reversible) | — |
 | Straightinator | 1x DC motor (reversible), grippy wheels | — |
 | Coral Cradle | passive | photoresistor on ambient light, no filter cap fitted. No LED shines on it, so a coral is detected as a sudden drop against the room's light, not a fixed threshold (`ARCHITECTURE.md` §17) |
-| Elevator | 2x TK320MG continuous-rotation servo (2S-powered), 2-stage rigged | mouse-wheel quadrature encoder + INA226 current for travel limits |
+| Elevator | 2x TK320MG continuous-rotation servo (2S-powered), facing each other (one runs mirrored), continuous-rigged | mouse-wheel quadrature encoder on the powertrain for position + INA226 current for the travel limits (homing, jam detection) |
 | Roller Gripper Arm | 1x TowerPro 9g servo (angle) + 1x DC motor (rollers) | — |
 
 Intake and Straightinator share one TB6612; the gripper roller has its
@@ -242,6 +242,14 @@ Two consequences worth knowing before wiring:
   limits need to see. Fit **0.01Ω** (8.2A full scale, 0.25mA/LSB) or
   0.02Ω (4.1A, 0.125mA/LSB), and set the firmware's calibration register
   to match. Common-mode limit is 36V, so 2S is well inside spec.
+  *Update 2026-10:* the human's Arduino bench sketch ran on the stock
+  0.1Ω module with its thresholds (0.7A) under the clip, which works for
+  *detecting* contact - a stall just reads as a pinned 0.82A. The
+  firmware computes current from the shunt voltage and
+  `constants.INA226_SHUNT_OHMS` (no calibration register involved), flags
+  a pinned reading, and warns at boot about a threshold the shunt cannot
+  reach. Which resistor is fitted on the robot is still to be read off
+  the board (`docs/SETUP.md` §6d).
 
 ## Networking
 
