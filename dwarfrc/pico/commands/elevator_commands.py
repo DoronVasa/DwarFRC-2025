@@ -14,11 +14,12 @@ from command_based.command import Command
 
 
 class HomeCommand(Command):
-    """Arm to its homing angle, THEN the elevator down at HOMING_SPEED
-    until the current spike says it is on the bottom stop; that spot
-    becomes count 0. The arm goes first so the carriage never descends with
-    the arm somewhere it could hit. A homing that never sees its spike
-    within HOMING_TIMEOUT_MS faults the elevator rather than drive on."""
+    """The elevator down at HOMING_SPEED until the current spike says it is
+    on the bottom stop; that spot becomes count 0. The arm swings to its
+    homing angle AT THE SAME TIME - the human's call (2026-10): the time
+    saved is worth the risk of the arm meeting something on the way down.
+    A homing that never sees its spike within HOMING_TIMEOUT_MS faults the
+    elevator rather than drive on."""
 
     def __init__(self, elevator, arm, gripper, with_coral, on_done=None):
         Command.__init__(self, (elevator, arm, gripper), name="Home")
@@ -28,13 +29,11 @@ class HomeCommand(Command):
         self.with_coral = with_coral
         self.on_done = on_done
         self.result = None
-        self.phase = "arm"
         self._down_since = 0
 
     def initialize(self):
         self.result = None
-        self.phase = "arm"
-        self.elevator.stop()          # nothing drives it while the arm moves
+        self._down_since = now_ms()
         # The gripper is set, not left as the last routine had it: after a
         # scoring routine it would still be spinning outward.
         if self.with_coral:
@@ -43,20 +42,14 @@ class HomeCommand(Command):
         else:
             self.arm.set_target(constants.HOMING_ARM_ANGLE)
             self.gripper.set(0.0)
+        if not self.elevator.start_homing():
+            self.result = "fault"     # no current sensor: tripped already
 
     def execute(self):
         if self.result is not None:
             return
         now = now_ms()
         self.arm.control(now)
-        if self.phase == "arm":
-            if self.arm.at_target(now):
-                if not self.elevator.start_homing():
-                    self.result = "fault"
-                    return
-                self.phase = "down"
-                self._down_since = now
-            return
         if self.elevator.fault is not None:
             self.result = "fault"
         elif self.elevator.contact:
@@ -80,7 +73,7 @@ class HomeCommand(Command):
                          else self.result)
 
     def progress(self):
-        return "homing: " + ("arm" if self.phase == "arm" else "down")
+        return "homing"
 
 
 class HoldCommand(Command):

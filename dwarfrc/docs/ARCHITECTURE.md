@@ -880,9 +880,9 @@ onboard LED does exactly the same thing at exactly the same time.
   roboRIO generates the blink inside its closed FPGA image. WPILib's
   open-source HAL has no number either (checked 2026-10: the SystemCore
   and simulation `HAL_GetRSLState` are stubs). Community advice is to film
-  a real RSL and count frames. `RSL_ON_MS` / `RSL_OFF_MS` started at
-  500 / 500 (1 Hz) and are 200 / 200 since the human's tuning commit of
-  2026-10 - a guess either way until someone measures a real one.
+  a real RSL and count frames. `RSL_ON_MS` / `RSL_OFF_MS` started as a
+  500 / 500 (1 Hz) placeholder; the human set **200 / 200** on the robot
+  (2026-10) and confirmed it as the correct timing.
 
 ### Intake and straightinator: one subsystem
 
@@ -1000,7 +1000,8 @@ code (2026-10, "Claude Elevator Prompt"), with their Arduino bench sketch
 (`Pose_Playback.ino`) as the starting point: its decoder, closed loop and
 homing numbers carry over unchanged, so a count or a current means on the
 robot what it meant on the bench. Where the spec was silent, the decision
-taken is listed at the end of this section for the human to confirm.
+taken is listed at the end of this section; the human has confirmed or
+corrected each one (2026-10).
 
 ### Hardware model
 
@@ -1057,10 +1058,12 @@ routine, homing, a pose move, or Hold.
 
 ### Homing
 
-`HomeCommand`: the arm goes to `HOMING_ARM_ANGLE` (or
-`HOMING_ARM_ANGLE_WITH_CORAL` when the robot is in any state but EMPTY)
-and **only once it has arrived** does the elevator drive down at
-`HOMING_SPEED`. The bottom is a current spike: at or above
+`HomeCommand`: the elevator drives down at `HOMING_SPEED` and, **at the
+same time**, the arm swings to `HOMING_ARM_ANGLE` (or
+`HOMING_ARM_ANGLE_WITH_CORAL` when the robot is in any state but EMPTY).
+Moving them together was the human's call: the time saved is worth the
+risk of the arm meeting something on the way down. The bottom is a
+current spike: at or above
 `HOMING_CURRENT_A` continuously for `HOMING_CURRENT_MS`. Then the servos
 stop and that encoder count becomes 0. No spike within
 `HOMING_TIMEOUT_MS` faults the elevator, and homing refuses to start
@@ -1185,11 +1188,12 @@ CORAL_IN_GRIPPER (the coral may not have left).
 The handoff has no button: it starts by itself `HANDOFF_DELAY_MS` after
 the cradle flags a coral (0 = at once, overlapping the pickup reverse).
 
-### Decided where the spec was silent - for the human to confirm
+### Decided where the spec was silent - confirmed by the human (2026-10)
 
 1. **Routine format:** step tables (above).
-2. **Homing is arm first, then down** - never both at once - so the
-   carriage never descends with the arm somewhere it could hit.
+2. **Homing moves the arm and the elevator together.** First written as
+   arm-then-down; the human chose simultaneous - worth the risk for the
+   time saved.
 3. **The with-coral homing angle is used in every state but EMPTY,**
    HANDOFF included: an interrupted handoff may have the coral half
    grabbed.
@@ -1206,7 +1210,9 @@ the cradle flags a coral (0 = at once, overlapping the pickup reverse).
 9. **`GRIPPER_HOLD_SPEED` = 0**: the gripper is off while holding a coral.
 10. **`ELEVATOR_MOVE_TIMEOUT_MS` = 8000**, the bench sketch's value.
 11. **Not decided: a preloaded coral.** The robot boots EMPTY and nothing
-    can declare a coral already in the gripper at match start.
+    can declare a coral already in the gripper at match start. The human
+    sees it as part of a proposed DS-side "Game Option" (a simulated FRC
+    match) that is not yet specified - `ROADMAP.md`.
 
 ### Telemetry added
 

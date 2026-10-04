@@ -613,20 +613,12 @@ check("...the INA226 found at boot, and its pack voltage is the battery telemetr
 print("\n-- enable: homing --")
 n0 = len(LOGS)
 tick(enabled=True)
-home = SM.active
-check("enabled: homing starts at once, arm to HOMING_ARM_ANGLE (%s deg - the robot is EMPTY)"
-      % constants.HOMING_ARM_ANGLE,
-      active() == "Home" and ARM.target == constants.HOMING_ARM_ANGLE
-      and logged("homing (enabled)", n0) and routine() == "homing: arm")
-still, n = True, 0
-while home.phase == "arm" and n < 100:
-    still = still and pulses() == expect(0) and near(PLANT.pos, 12)
-    tick(); n += 1
-check("the arm goes FIRST: the elevator waits at its stop pulse until the arm is there (%d ticks)" % n,
-      still and n == ticks_for(FULL))
-check("...then DOWN at HOMING_SPEED %s" % (pulses(),),
-      home.phase == "down" and pulses() == expect(-constants.HOMING_SPEED)
-      and routine() == "homing: down")
+check("enabled: homing starts on that same tick - the elevator DOWN at HOMING_SPEED %s and, "
+      "together with it, the arm to HOMING_ARM_ANGLE (%s deg: the robot is EMPTY)"
+      % (pulses(), constants.HOMING_ARM_ANGLE),
+      active() == "Home" and routine() == "homing" and logged("homing (enabled)", n0)
+      and pulses() == expect(-constants.HOMING_SPEED)
+      and ARM.target == constants.HOMING_ARM_ANGLE and ARM.angle == constants.HOMING_ARM_ANGLE)
 stall_at = None
 for _ in range(500):
     tick()
@@ -698,6 +690,10 @@ check("at the L4 pose %r: elevator %d, arm %s" % (routines.POSES[L4], EL.positio
       SM.state == L4 and at(L4) and near(PLANT.pos, routines.POSES[L4].elevator, 1.5))
 press("score")
 check("score at the pose: the L4 scoring routine", active() == "score L4")
+n0 = len(LOGS)
+press("elevator_l1")
+check("a level button DURING the scoring routine is ignored - and says why",
+      SM.state == L4 and active() == "score L4" and logged("L1 ignored: score L4 is running", n0))
 held = []
 while SM.state == L4 and len(held) < 500:
     held.append((EL.position(), GR.motor.duty())); tick()
@@ -745,10 +741,16 @@ check("score in CORAL_IN_GRIPPER: ignored - only from a level",
 print("\n-- D-pad up --")
 press("elevator_l2"); settle()
 n0 = len(LOGS)
+swing_from = ARM.angle
 press("home_elevator")
 check("D-pad up at L2: homes, arm to HOMING_ARM_ANGLE_WITH_CORAL (a coral is held)",
       active() == "Home" and ARM.target == constants.HOMING_ARM_ANGLE_WITH_CORAL
       and logged("homing (D-pad up)", n0))
+check("...the elevator already driving down while the arm is still swinging (%.0f deg, from %.0f "
+      "to %d): arm and elevator move together" % (ARM.angle, swing_from,
+                                                  constants.HOMING_ARM_ANGLE_WITH_CORAL),
+      pulses() == expect(-constants.HOMING_SPEED)
+      and constants.HOMING_ARM_ANGLE_WITH_CORAL < ARM.angle < swing_from)
 press("elevator_l4")
 check("level buttons are ignored while homing", SM.state == L2 and logged("L4 ignored", n0))
 homing_done(); settle()
@@ -879,33 +881,35 @@ tick(light=ROOM); settle()
 check("...and the robot goes to EMPTY's pose", at(EMPTY))
 
 tick(light=ROOM, n=20)                                # the cradle re-arms
-with patched(HOMING_ARM_ANGLE=50):                    # a short arm swing before homing
-    tick(enabled=False, n=3, light=ROOM)
-    tick(light=ROOM)
-    check("enabled: homing", active() == "Home")
-    until(lambda: SM.state == HANDOFF, light=DARK); t_flag = CLOCK()
-    check("a coral flagged while homing: HANDOFF, and the handoff waits",
-          SM.state == HANDOFF and active() == "Home")
-    until(lambda: active() != "Home", 100, light=DARK)
-    check("homing finishes first; the handoff still waits out HANDOFF_DELAY_MS",
-          active() is None and EL.homed and CLOCK() - t_flag < constants.HANDOFF_DELAY_MS)
-    until(lambda: active() == "handoff", 100, light=DARK)
-    check("...and starts HANDOFF_DELAY_MS after the flag, not early (%d ms)" % (CLOCK() - t_flag),
-          CLOCK() - t_flag == ticks_for(constants.HANDOFF_DELAY_MS) * TICK)
+tick(enabled=False, n=3, light=ROOM)
+PLANT.nudge(6)                     # lifted while disabled: a short homing on enable
+tick(light=ROOM)
+check("enabled: homing", active() == "Home")
+until(lambda: SM.state == HANDOFF, light=DARK); t_flag = CLOCK()
+check("a coral flagged while homing: HANDOFF, and the handoff waits",
+      SM.state == HANDOFF and active() == "Home")
+until(lambda: active() != "Home", 100, light=DARK)
+check("homing finishes first; the handoff still waits out HANDOFF_DELAY_MS",
+      active() is None and EL.homed and CLOCK() - t_flag < constants.HANDOFF_DELAY_MS)
+until(lambda: active() == "handoff", 100, light=DARK)
+check("...and starts HANDOFF_DELAY_MS after the flag, not early (%d ms)" % (CLOCK() - t_flag),
+      CLOCK() - t_flag == ticks_for(constants.HANDOFF_DELAY_MS) * TICK)
 until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=DARK); tick(light=ROOM); settle()
 press("reset_state"); settle()
 
 tick(light=ROOM, n=20)
-with patched(HOMING_ARM_ANGLE=170, ARM_MAX_DEG_PER_S=200):   # a long arm swing first
-    tick(enabled=False, n=3, light=ROOM)
-    tick(light=ROOM)
-    until(lambda: SM.state == HANDOFF, light=DARK)
-    tick(n=ticks_for(constants.HANDOFF_DELAY_MS) + 2, light=DARK)
-    check("HANDOFF_DELAY_MS runs out while homing is still swinging the arm: the handoff "
-          "still waits - homing is not cut short", active() == "Home" and SM.state == HANDOFF)
-    n0 = len(LOGS)
-    until(lambda: active() == "handoff", 200, light=DARK)
-    check("...and starts the moment homing is done", EL.homed and logged("elevator homed", n0))
+tick(enabled=False, n=3, light=ROOM)
+PLANT.nudge(20)                    # lifted further: a long homing
+n0 = len(LOGS)
+tick(light=ROOM)
+until(lambda: SM.state == HANDOFF, light=DARK)
+tick(n=ticks_for(constants.HANDOFF_DELAY_MS) + 2, light=DARK)
+check("HANDOFF_DELAY_MS runs out while homing is still going: the handoff waits quietly - "
+      "homing is not cut short, and no false 'handoff waiting' warning",
+      active() == "Home" and SM.state == HANDOFF and not logged("handoff waiting", n0))
+n0 = len(LOGS)
+until(lambda: active() == "handoff", 200, light=DARK)
+check("...and starts the moment homing is done", EL.homed and logged("elevator homed", n0))
 until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=DARK); tick(light=ROOM); settle()
 press("reset_state"); settle()
 
@@ -932,9 +936,7 @@ check("...and stays EMPTY, in its pose", SM.state == EMPTY and at(EMPTY))
 
 with patched(HOMING_CURRENT_A=0.81, HOMING_TIMEOUT_MS=2000):
     press("home_elevator")
-    homing = SM.active
-    until(lambda: homing.phase == "down", 100)
-    t_down = homing._down_since                   # when it started down
+    t_down = SM.active._down_since                # when it started down
     until(lambda: EL.fault is not None, 300)
     check("a homing that never sees its spike (stall %.2f A < HOMING_CURRENT_A 0.81): "
           "faulted after HOMING_TIMEOUT_MS (%d ms): %s" % (Plant.STALL_A, CLOCK() - t_down, EL.fault),

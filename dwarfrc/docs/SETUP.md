@@ -452,9 +452,8 @@ until **D-pad down**.
 
 Disabled: the RSL and the Pico's onboard LED are both solid. Enabled: both
 blink, in step. The rate is `RSL_ON_MS` / `RSL_OFF_MS` in
-`constants.py` (200 / 200 since the 2026-10 tuning; FRC publishes no
-official rate). If you can film a real FRC robot's RSL, count the frames
-over ten blinks and put the real numbers there.
+`constants.py`: 200 / 200, the timing chosen on the robot (2026-10). FRC
+publishes no official rate.
 
 ---
 
@@ -531,8 +530,9 @@ Jog again after each change. `eb.watch(5)` prints count and current every
 >>> eb.home()
 ```
 
-The homing sequence on its own: arm to `HOMING_ARM_ANGLE`, then down at
-`HOMING_SPEED` until the current holds above `HOMING_CURRENT_A` for
+The homing sequence on its own: down at `HOMING_SPEED`, the arm sent to
+`HOMING_ARM_ANGLE` at the same time, until the current holds above
+`HOMING_CURRENT_A` for
 `HOMING_CURRENT_MS`. It prints the peak current it saw. Compare it with a
 free-running move down (`eb.jog(-0.75, 1000)`, which prints its peak too):
 `HOMING_CURRENT_A` belongs between the two, `HOMING_CURRENT_MS` long
@@ -560,9 +560,9 @@ a coral **in**; if not, flip `MECHANISM_INVERTED["gripper"]`.
 
 Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
 
-1. **Enable.** The log says `homing (enabled)`: the arm moves first, then
-   the carriage goes down to the stop, `elevator homed`, and it settles in
-   EMPTY's pose. `elevator_homed` TRUE, `elevator_pos` 0.
+1. **Enable.** The log says `homing (enabled)`: the carriage goes down
+   to the stop while the arm swings to its homing angle, `elevator
+   homed`, and it settles in EMPTY's pose. `elevator_homed` TRUE, `elevator_pos` 0.
 2. **The latch.** Watch the *Elevator servo current / position* plot over
    a few moves, a coral held at L4 included. `SAFETY_CURRENT_A` held for
    `SAFETY_CURRENT_MS` must sit above every normal move's peak and below a
@@ -580,7 +580,7 @@ Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
 
 | Do this | Expect |
 |---|---|
-| Enable | Homes - arm, then down to the stop - then EMPTY's pose |
+| Enable | Homes - down to the stop, the arm moving at the same time - then EMPTY's pose |
 | Feed a coral (hold L2) | HANDOFF and the pickup reverse; `HANDOFF_DELAY_MS` later the handoff; then CORAL_IN_GRIPPER |
 | Triangle | `robot_state` L4 at once; the elevator climbs to L4's pose |
 | R2 while it is still climbing | Nothing; the log says `score ignored: still moving` |

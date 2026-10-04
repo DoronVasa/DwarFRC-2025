@@ -377,9 +377,10 @@ ELEVATOR_MIN_DRIVE = 0.3
 ELEVATOR_MOVE_TIMEOUT_MS = 8000  # a routine step slower than this faults (bench: 8000)
 
 # --------------------------------------------------------------- homing
-# Arm to its homing angle first, then the elevator DOWN at HOMING_SPEED
-# until the servo current stays at or above HOMING_CURRENT_A for
-# HOMING_CURRENT_MS - the bottom hard stop - and that spot becomes count 0.
+# The elevator DOWN at HOMING_SPEED - the arm swinging to its homing angle
+# at the same time - until the servo current stays at or above
+# HOMING_CURRENT_A for HOMING_CURRENT_MS: the bottom hard stop. That spot
+# becomes count 0.
 # Runs on every enable, after every scoring routine, and on D-pad up.
 # Starting values from the bench sketch; re-tune on 2S with the current plot.
 HOMING_SPEED = 0.75
@@ -455,8 +456,8 @@ ONBOARD_LED_PIN = "LED"
 # RSL pattern, as on an FRC robot: solid ON while disabled, blinking while
 # enabled. FRC publishes no blink rate - WPILib's docs say only "blinking",
 # and the roboRIO generates it inside its closed FPGA image (checked
-# 2026-10, see ARCHITECTURE.md section 17). These are a 1 Hz placeholder:
-# film a real RSL, count frames for ten blinks, and put the numbers here.
+# 2026-10, see ARCHITECTURE.md section 17). 200 / 200 is the timing the
+# human chose on the robot and confirmed as correct (2026-10).
 # Each enable starts with an OFF phase, so enabling is visible at once.
 RSL_ON_MS = 200
 RSL_OFF_MS = 200

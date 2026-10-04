@@ -16,7 +16,7 @@ In Thonny: stop main.py (Ctrl-C), upload this file to /, then in the Shell:
     >>> eb.jog(0.3, 400)     # speed + = UP, for 400 ms; prints counts and peak current
     >>> eb.watch(5)          # count / current every 100 ms for 5 s - move it by hand
     >>> eb.arm(90)           # arm to 90 degrees
-    >>> eb.home()            # the homing sequence on its own: arm, down to the spike, zero
+    >>> eb.home()            # homing on its own: down to the spike (arm moving too), zero
 
 Every motion stops on a current spike (SAFETY_CURRENT_A for
 SAFETY_CURRENT_MS) and is capped at MAX_JOG_MS. Ctrl-C and Thonny's Stop
@@ -182,15 +182,14 @@ def arm(angle):
 
 
 def home(with_coral=False):
-    """The homing sequence by itself: arm to its homing angle, then down at
-    HOMING_SPEED until the current holds at HOMING_CURRENT_A for
-    HOMING_CURRENT_MS. That spot becomes count 0 for this bench session.
-    Prints the current it saw, which is what HOMING_CURRENT_A is tuned from."""
+    """The homing sequence by itself: down at HOMING_SPEED, the arm sent to
+    its homing angle at the same time, until the current holds at
+    HOMING_CURRENT_A for HOMING_CURRENT_MS. That spot becomes count 0 for
+    this bench session. Prints the current it saw, which is what
+    HOMING_CURRENT_A is tuned from."""
     global _zero
     arm(constants.HOMING_ARM_ANGLE_WITH_CORAL if with_coral
         else constants.HOMING_ARM_ANGLE)
-    time.sleep_ms(int(1000.0 * 180 / constants.ARM_MAX_DEG_PER_S)
-                  + constants.ARM_SETTLE_MS)
     t0, since, peak = now_ms(), None, 0.0
     try:
         _drive(-constants.HOMING_SPEED)

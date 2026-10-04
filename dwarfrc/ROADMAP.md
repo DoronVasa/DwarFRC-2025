@@ -244,9 +244,8 @@ On the robot, still to do (`docs/SETUP.md` §6c):
       (`CRADLE_DROP_FRACTION` 0.7, `CRADLE_DROP_MS` 100 ms).
 - [ ] Tune `UNJAM_*` speeds (starting values copied from the pickup
       reverse - nobody chose them yet).
-- [ ] RSL rate: `RSL_ON_MS` / `RSL_OFF_MS` are 200 / 200 since the
-      2026-10 tuning commit (was a 1 Hz placeholder) - confirm, or measure
-      a real FRC RSL (FRC publishes no rate, `ARCHITECTURE.md` §17).
+- [x] RSL rate: `RSL_ON_MS` / `RSL_OFF_MS` = 200 / 200, set on the robot
+      and confirmed by the human as the correct timing (2026-10).
 
 **Step 2 — Elevator, Arm, Gripper.** The scoring end, and the step with
 all the new hardware support. Specified by the human in writing
@@ -270,7 +269,8 @@ Design in `ARCHITECTURE.md` §18; bring-up in `docs/SETUP.md` §6d.
 - [x] **Arm** (ramped, time-based arrival) and **Gripper** roller
       (GRIPPER TB6612 A).
 - [x] **Homing** on every enable, after every score and on D-pad up -
-      arm first, then down to the current spike.
+      down to the current spike, the arm swinging to its homing angle at
+      the same time (the human's call: time saved over caution).
 - [x] **Routines as step tables** in `pico/routines.py`: one pose per
       resting state, the handoff, a scoring routine per level.
 - [x] **Every state transition** (`ARCHITECTURE.md` §18 has the table)
@@ -291,9 +291,10 @@ On the robot, still to do (`docs/SETUP.md` §6d):
 - [ ] Gripper direction (`MECHANISM_INVERTED["gripper"]`).
 - [ ] Tune the poses (L1, L2 and L4 are placeholders), the handoff, and
       the scoring routines (placeholders: they only spit the coral out).
-- [ ] Human to confirm the decisions in `ARCHITECTURE.md` §18 "Decided
-      where the spec was silent", and say how a preloaded coral should be
-      declared at match start.
+- [x] Decisions in `ARCHITECTURE.md` §18 "Decided where the spec was
+      silent" confirmed by the human (2026-10); homing changed to move
+      the arm and the elevator together. A preloaded coral belongs to the
+      proposed Game Option below.
 
 **Step 3 — Status LEDs.** (The RSL moved to step 1.)
 
@@ -304,6 +305,14 @@ On the robot, still to do (`docs/SETUP.md` §6d):
       6A) so they are identical in hardware; green and blue need the same
       value written twice. LED 1's blue runs at 20kHz, the rest at 1kHz.
       Note the asymmetry with the RSL, which is active high.
+
+**Proposed, not yet scheduled — the "Game Option" (2026-10).** A
+driver-station mode that runs a full simulated FRC match. Mostly DS-side.
+The only place the human wants preloaded-coral logic is inside it, so
+"how is a preloaded coral declared" waits for it. The human will specify
+it when it is scheduled; when they do, settle how the match's
+autonomous period is handled, since this robot never runs autonomous
+logic (README hard constraints).
 
 ### Verified in host-side testing (Phase 3 so far)
 
@@ -334,7 +343,7 @@ runs end to end - enable homing, the handoff step by step, levels,
 double-press, retargeting, scoring and the homing after it, D-pad up from
 every kind of state, a jam, a lost sensor, over-travel, a homing timeout,
 disables and D-pad down in the middle of routines, a coral flagged during
-homing, a second coral. 35 deliberate mutations of the rules (the latch
+homing, a second coral. 36 deliberate mutations of the rules (the latch
 never tripping or tripping during homing, re-enable re-homing a fault,
 score allowed while moving, the handoff jumping its delay, the decoder
 table, a servo's inversion, ...) each make the suite fail. Re-running
