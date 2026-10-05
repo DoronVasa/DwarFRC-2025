@@ -14,9 +14,25 @@ out you guessed wrong):
 This module emits *physical* names only ("cross", "left_x"). Translation
 to logical action names happens in bindings.py. Nothing downstream of
 bindings ever sees a button index.
+
+It also drives the controller's outputs - the lightbar and the rumble
+motors - for input/feedback.py. Rumble is pygame's own. pygame 2.6 has no
+call for the lightbar, so set_led() calls SDL_JoystickSetLED directly, in
+the copy of SDL that pygame itself loaded (it has to be the same copy: the
+joystick handle belongs to it). Both are best effort: a controller or a
+platform that cannot do either just does not, and nothing else notices.
 """
 
-import pygame
+import ctypes
+import glob
+import os
+
+# DualSense over Bluetooth only takes lightbar / rumble commands in SDL's
+# "enhanced" report mode; ask for it before SDL starts. setdefault, so an
+# environment that says otherwise wins.
+os.environ.setdefault("SDL_JOYSTICK_HIDAPI_PS5_RUMBLE", "1")
+
+import pygame  # noqa: E402  (must come after the hint above)
 
 # Physical button names. The DualSense has no button labelled "Share" -
 # that was the DS4's name for it. On a DualSense it is "Create", the small
@@ -63,6 +79,36 @@ class Snapshot:
         self.backend = backend
 
 
+_SDL = None          # the loaded SDL library, False once known unavailable
+
+
+def _sdl():
+    """pygame's own SDL2 library through ctypes, or None."""
+    global _SDL
+    if _SDL is None:
+        _SDL = False
+        base = os.path.dirname(pygame.__file__)
+        candidates = []
+        for pattern in ("SDL2.dll", "libSDL2-2*", "libSDL2.*", "../pygame.libs/libSDL2-2*",
+                        ".dylibs/libSDL2-2*", ".dylibs/libSDL2.*"):
+            candidates += glob.glob(os.path.join(base, pattern))
+        for path in candidates:
+            if any(x in os.path.basename(path) for x in ("_image", "_mixer", "_ttf")):
+                continue
+            try:
+                lib = ctypes.CDLL(path)
+                lib.SDL_JoystickFromInstanceID.argtypes = [ctypes.c_int32]
+                lib.SDL_JoystickFromInstanceID.restype = ctypes.c_void_p
+                lib.SDL_JoystickSetLED.argtypes = [ctypes.c_void_p, ctypes.c_uint8,
+                                                   ctypes.c_uint8, ctypes.c_uint8]
+                lib.SDL_JoystickSetLED.restype = ctypes.c_int
+                _SDL = lib
+                break
+            except (OSError, AttributeError):
+                continue
+    return _SDL or None
+
+
 class ControllerReader:
     """Polls one gamepad. Reconnect-tolerant: unplugging mid-session
     reports disconnected rather than raising, and the app disables."""
@@ -74,6 +120,8 @@ class ControllerReader:
         self._backend = ""
         self._name = ""
         self._sdl_available = False
+        self._instance_id = None      # SDL's id for the open device
+        self._led = None              # last colour sent to the lightbar
 
         pygame.init()
         pygame.joystick.init()
@@ -98,6 +146,7 @@ class ControllerReader:
                     self._controller = self._sdl_controller.Controller(0)
                     self._name = self._controller.name
                     self._backend = "sdl2-gamecontroller"
+                    self._opened(self._controller.as_joystick())
                     return True
             except Exception:
                 self._controller = None
@@ -107,9 +156,45 @@ class ControllerReader:
             self._joystick.init()
             self._name = self._joystick.get_name()
             self._backend = "pygame-joystick"
+            self._opened(self._joystick)
             return True
         except Exception:
             self._joystick = None
+            return False
+
+    def _opened(self, joystick):
+        self._led = None              # a new device has not seen any colour
+        try:
+            self._instance_id = joystick.get_instance_id()
+        except Exception:
+            self._instance_id = None
+
+    # ------------------------------------------------------------ outputs
+    def set_led(self, rgb):
+        """Lightbar colour (r, g, b) 0..255. Sends only on change. False
+        if there is no controller or it cannot do it."""
+        rgb = tuple(int(c) for c in rgb)
+        if rgb == self._led:
+            return True
+        lib = _sdl()
+        if lib is None or self._instance_id is None or not self._connected():
+            return False
+        handle = lib.SDL_JoystickFromInstanceID(self._instance_id)
+        if not handle:
+            return False
+        ok = lib.SDL_JoystickSetLED(handle, rgb[0], rgb[1], rgb[2]) == 0
+        self._led = rgb               # don't resend a colour it refused
+        return ok
+
+    def rumble(self, strength, duration_ms):
+        """Both rumble motors at `strength` 0..1 for `duration_ms`."""
+        device = self._controller if self._controller is not None else self._joystick
+        if device is None:
+            return False
+        strength = max(0.0, min(1.0, float(strength)))
+        try:
+            return bool(device.rumble(strength, strength, int(duration_ms)))
+        except Exception:
             return False
 
     def _connected(self):

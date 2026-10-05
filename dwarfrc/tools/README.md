@@ -13,6 +13,8 @@ python3 tools/test_coral.py    # RSL, intake, cradle detector, state machine,
                                # and the whole robot driven by control frames
 python3 tools/test_elevator.py # encoder, servos, INA226, elevator, arm, gripper,
                                # routines, and the whole robot vs a simulated elevator
+python3 tools/test_status.py   # status LEDs (what shows when, drawing, driver) and the
+                               # DS's lightbar mirror + rumble; Pico vs DS drawing parity
 ```
 
 They run from any directory and exit non-zero on a failure. Needs Python 3

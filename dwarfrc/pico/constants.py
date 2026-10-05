@@ -451,6 +451,36 @@ RGB1_BLUE_FREQ_HZ = PWM_FREQ_HZ
 # The two red legs (GP12, GP28) are both slice 6 channel A: one compare
 # register, so they ALWAYS show the same duty. That is intended - see
 # PWM_SHARED_OK below. Green and blue must be written twice.
+
+# What the two status LEDs show (status_leds.py): name -> ((r, g, b), blink
+# Hz), 0 Hz = solid. From the human's table (2026-10). Convention: solid =
+# a state, 4 Hz = an action, 10 Hz = a routine, 20 Hz = a warning. The
+# first that applies wins: disabled (the rainbow), ELEVATOR_STOPPED,
+# HANDOFF (the whole state - homing inside it included), a level's
+# SCORING routine, HOMING, INTAKE (L2 or L1 running the intake), then the
+# state itself. The driver station mirrors all of it on the controller.
+STATUS_LEDS = {
+    "EMPTY":            ((0, 0, 255), 0),       # blue
+    "INTAKE":           ((255, 0, 255), 4),     # purple
+    "HANDOFF":          ((255, 0, 0), 10),      # red
+    "CORAL_IN_GRIPPER": ((255, 0, 0), 0),       # red
+    "L1":               ((0, 128, 255), 0),     # light blue
+    "L1_SCORING":       ((0, 128, 255), 10),
+    "L2":               ((255, 255, 0), 0),     # yellow
+    "L2_SCORING":       ((255, 255, 0), 10),
+    "L3":               ((0, 255, 0), 0),       # green
+    "L3_SCORING":       ((0, 255, 0), 10),
+    "L4":               ((0, 255, 255), 0),     # teal
+    "L4_SCORING":       ((0, 255, 255), 10),
+    "HOMING":           ((128, 255, 0), 10),    # bright yellow-green
+    "ELEVATOR_STOPPED": ((255, 100, 0), 20),    # orange: the safety latch
+}
+# Disabled: every colour in turn, once round the wheel in this long.
+STATUS_RAINBOW_MS = 6000
+STATUS_LED_BRIGHTNESS = 1.0      # 0..1, scales every colour (controller too)
+# The LEDs are redrawn this often, on their own task: the 50 Hz control
+# tick is too coarse to draw a 20 Hz blink evenly.
+STATUS_LED_PERIOD_MS = 10
 RSL_PIN = 22                     # physical pin 29. Plain digital - NEVER PWM it:
 RSL_ACTIVE_LOW = False           # slice 3A would output the intake's duty.
 
@@ -532,6 +562,18 @@ def check_fractions():
                             "%.2f A - it can never trip"
                             % (name, globals()[name], INA226_SHUNT_OHMS,
                                clip_a))
+    for name, entry in STATUS_LEDS.items():
+        try:
+            (r, g, b), hz = entry
+            ok = all(0 <= c <= 255 for c in (r, g, b)) and hz >= 0
+        except (TypeError, ValueError):
+            ok = False
+        if not ok:
+            problems.append("STATUS_LEDS[%r] = %r: want ((r, g, b) 0..255, "
+                            "blink Hz >= 0)" % (name, entry))
+    if not 0.0 <= STATUS_LED_BRIGHTNESS <= 1.0 or STATUS_RAINBOW_MS <= 0:
+        problems.append("STATUS_LED_BRIGHTNESS must be 0..1 and "
+                        "STATUS_RAINBOW_MS positive")
     if not ARM_MIN_ANGLE <= HOMING_ARM_ANGLE <= ARM_MAX_ANGLE or not (
             ARM_MIN_ANGLE <= HOMING_ARM_ANGLE_WITH_CORAL <= ARM_MAX_ANGLE):
         problems.append("a HOMING_ARM_ANGLE is outside ARM_MIN/MAX_ANGLE")

@@ -20,10 +20,10 @@ HEADER = ("robot_state", "routine", "elevator_fault")
 
 TABS = (
     ("Robot", (
-        "enabled", "failsafe", "link_ok", "at_pose",
+        "status_led", "activity", "enabled", "failsafe", "link_ok", "at_pose",
         "elevator_homed", "gripper_override", "intake_mode", "cradle_flag",
         "field_oriented", "battery_v", "mcp_ok", "ina_ok", "mag_ok",
-        "actions_held",
+        "corals_accepted", "actions_held",
     )),
     ("Scoring", (
         "at_pose", "elevator_homed", "elevator_mode", "elevator_pos",
@@ -143,6 +143,19 @@ class StateView(QWidget):
             if key in _AMBER_WHEN_TRUE:
                 colour = "#e0a33e" if value else "#7a9ac2"
             return '<b style="color:%s;">%s</b>' % (colour, str(value).upper())
+        if key == "status_led" and isinstance(value, dict):
+            # A swatch in the LEDs' colour, then the pattern's name.
+            rgb = value.get("rgb")
+            if value.get("rainbow_ms"):
+                swatch = "".join('<span style="color:%s;">&#9632;</span>' % c for c in (
+                    "#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff"))
+            elif rgb:
+                swatch = '<span style="color:rgb(%d,%d,%d);">&#9632;</span>' % tuple(rgb)
+            else:
+                swatch = ""
+            hz = value.get("hz") or 0
+            return "%s %s%s" % (swatch, value.get("name", "?"),
+                                " %g Hz" % hz if hz else "")
         if isinstance(value, dict):
             if not value:
                 return '<span style="color:#666;">-</span>'

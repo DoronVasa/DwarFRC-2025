@@ -1,6 +1,6 @@
 # Roadmap
 
-## Status: BUILT. Drivetrain and coral path working; the scoring end written, not yet run (2026-10).
+## Status: BUILT. Drivetrain, coral path and scoring end working; status LEDs written, not yet run (2026-10).
 
 The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
@@ -22,10 +22,11 @@ Everything remaining is software. **The drivetrain works on the new
 harness (2026-10b):** driven from the driver station, all four wheels
 respond proportionally and in the right direction. `constants.py` holds the
 rev 2026-10b pin map and the direction pins run through the MCP23017.
-**Step 1 of the mechanisms (coral path, state machine, RSL) works on the
-robot**; **step 2 (elevator, arm, gripper, routines) is written and
-host-tested** and waits for its bring-up (`docs/SETUP.md` §6d). Only the
-RGB status LEDs (step 3) have no code yet.
+**Steps 1 and 2 of the mechanisms (coral path, state machine, RSL;
+elevator, arm, gripper, routines) work on the robot.** **Step 3 (the RGB
+status LEDs, mirrored on the controller's lightbar, and a rumble when the
+robot takes a coral) is written and host-tested** and waits for its
+bring-up (`docs/SETUP.md` §6e). Every mechanism now has code.
 
 ## Resolved before implementation
 
@@ -302,15 +303,31 @@ On the robot, still to do (`docs/SETUP.md` §6d):
       CORAL_IN_GRIPPER while disabled, for now; anything automatic
       belongs to the proposed Game Option below.
 
-**Step 3 — Status LEDs.** (The RSL moved to step 1.)
+**Step 3 — Status LEDs.** (The RSL moved to step 1.) Specified by the
+human as a table (2026-10). **Written and host-tested, not yet run on the
+robot.** Design in `ARCHITECTURE.md` §19; bring-up in `docs/SETUP.md` §6e.
 
-- [ ] **RGB status LEDs (x2)** — robot state by colour. **Common anode,
-      so every leg is active low**: invert the duty, and drive all six
-      pins high early in boot, because `duty_u16(0)` is full brightness.
-      The two reds share one compare register (GP12/GP28 are both slice
-      6A) so they are identical in hardware; green and blue need the same
-      value written twice. LED 1's blue runs at 20kHz, the rest at 1kHz.
-      Note the asymmetry with the RSL, which is active high.
+- [x] **RGB status LEDs (x2)** — every state, routine, action and warning
+      by colour and blink (`constants.STATUS_LEDS`, the human's table):
+      solid = state, 4 Hz = action, 10 Hz = routine, 20 Hz = warning. A
+      rainbow while disabled. The whole HANDOFF state shows the handoff,
+      homing inside it included. Built already off (common anode), LED 1's
+      blue at the gripper slice's 20 kHz, drawn every 10 ms on their own
+      task so a 20 Hz blink is even.
+- [x] **The DualSense mirrors them** - lightbar colour, blink and rainbow,
+      drawn on the robot's clock from the pattern in telemetry.
+- [x] **Rumble when the robot takes a coral** - 1 s
+      (`rumble_on_coral_ms` in `bindings.json` "feedback").
+
+On the robot, still to do (`docs/SETUP.md` §6e):
+
+- [ ] Check every colour on both LEDs, and the rainbow; set
+      `STATUS_LED_BRIGHTNESS` if they are too bright.
+- [ ] Check the lightbar and the rumble with the DualSense over the
+      connection you drive with (USB or Bluetooth) - neither can be tested
+      off the robot.
+- [ ] Human to confirm the decisions in `ARCHITECTURE.md` §19 "Decided
+      where the spec was silent".
 
 **Proposed, not yet scheduled — the "Game Option" (2026-10).** A
 driver-station mode that runs a full simulated FRC match. Mostly DS-side.

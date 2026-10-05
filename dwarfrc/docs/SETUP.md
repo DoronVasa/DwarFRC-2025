@@ -173,7 +173,7 @@ What should end up on the board:
 
 ```
 main.py  constants.py  clock.py  control_state.py  robot_container.py
-state_machine.py  routines.py  telemetry.py  secrets.py
+state_machine.py  routines.py  status_leds.py  telemetry.py  secrets.py
 comms/          protocol.py  link.py  watchdog.py
 command_based/  command.py  subsystem.py  scheduler.py
 subsystems/     drivetrain.py  intake.py  cradle.py  elevator.py  arm.py
@@ -182,7 +182,7 @@ commands/       drive_command.py  coral_commands.py  routine.py
                 elevator_commands.py
 hal/            motor.py  tb6612.py  mag3110.py  mcp23017.py  output_bit.py
                 signal_light.py  light_sensor.py  servo.py  quadrature.py
-                ina226.py
+                ina226.py  rgb_led.py
 ```
 
 Check it by eye in the Pico pane — and make sure **`secrets.py` is there**,
@@ -595,6 +595,67 @@ Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
 
 ---
 
+## 6e. Status LEDs and the controller
+
+Upload `status_leds.py` and `hal/rgb_led.py` with the rest (§3), and
+restart the driver station so it picks up `pc/input/feedback.py` and the
+"feedback" section of `bindings.json`.
+
+### 1. The LEDs
+
+1. **Boot, disabled.** Both LEDs scroll slowly through every colour - one
+   trip round in `STATUS_RAINBOW_MS` (6 s). Neither should ever flash
+   white or full on at power-up. A leg that is always on or always off is
+   wiring, or `RGB_ACTIVE_LOW`.
+2. **One colour at a time**, without the rest of the firmware: Ctrl-C to
+   stop `main.py`, then in the Shell
+
+   ```
+   >>> from status_leds import StatusLights
+   >>> s = StatusLights(); s.select("L3"); s.update(0)
+   ```
+
+   Any name in `constants.STATUS_LEDS` works (`"HANDOFF"`, `"EMPTY"`...).
+   `s.update(t)` draws it at time `t` ms, so a blinking one is lit at
+   `t=0`. Both LEDs must show the same colour.
+3. **Too bright?** `STATUS_LED_BRIGHTNESS` (0..1) scales everything, the
+   lightbar too.
+
+### 2. On the robot
+
+| Do this | The LEDs (and the lightbar) |
+|---|---|
+| Disabled | Rainbow |
+| Enable | Yellow-green, fast blink (homing), then solid blue (EMPTY) |
+| Hold L2 (or L1) | Purple, 4 Hz |
+| A coral in the cradle | Red, fast blink, for the whole handoff - its homing included - and the controller rumbles for 1 s |
+| Handoff done | Solid red (CORAL_IN_GRIPPER) |
+| X / O / Square / Triangle | Solid light blue / yellow / green / teal |
+| R2 at a level | That level's colour, fast blink, then yellow-green (homing), then blue |
+| Block the carriage until the latch trips | Orange, very fast (20 Hz) until home |
+
+The colours, blink rates and the rainbow's speed are all in
+`constants.py` "status lights"; which one wins when several apply is
+`choose()` in `pico/status_leds.py`. The Robot tab of the driver station
+shows the pattern the robot chose (`status_led`) with a colour swatch.
+
+### 3. The controller
+
+The DualSense's lightbar shows the same colour and blink, about in step
+with the robot (it is drawn on the robot's clock, so only the WiFi and
+Bluetooth delay separates them). With the driver station not connected it
+shows the rainbow, since a robot without its link is disabled. The rumble
+comes when the robot accepts a coral (EMPTY -> HANDOFF), not for a dip the
+robot ignores. Settings, in `bindings.json`:
+
+```
+"feedback": {"mirror_status_leds": true, "rumble_on_coral_ms": 1000, "rumble_strength": 1.0}
+```
+
+Ctrl+R in the driver station reloads them.
+
+---
+
 ## 7. Troubleshooting
 
 **L2 does nothing.**
@@ -633,6 +694,26 @@ mounting.
 **Thonny's Stop left the elevator running.**
 Continuous servos keep their last pulse. `eb.stop()` from the Shell
 (after `import elevator_bench as eb`), or pull power.
+
+**A status LED shows the wrong colour, or one leg never lights.**
+Run step 2 of §6e for each name. A leg wrong on both LEDs is the software
+or `RGB_ACTIVE_LOW`; on one LED only, it is that LED's wiring. Note the
+two reds are one PWM register: a red that differs between the two LEDs is
+wiring by definition.
+
+**The controller's lightbar does not follow the robot.**
+Check `mirror_status_leds` in `bindings.json`, and that `status_led` is
+changing in the Robot tab. On Windows, **Steam** takes over a DualSense's
+lightbar while it runs with "PlayStation Controller Support" on - close
+Steam or turn that off for this controller. Over Bluetooth the lightbar
+and rumble need SDL's enhanced reports, which the driver station requests
+at start; if they still do nothing, try USB to tell the two apart.
+
+**No rumble when a coral comes in.**
+`rumble_on_coral_ms` must be above 0. The rumble follows
+`corals_accepted` in the Robot tab, which counts only corals the robot
+takes (EMPTY -> HANDOFF): a dip while a coral is in the gripper is
+ignored, and so is anything while disabled.
 
 **The robot reverses when there is no coral (false cradle flags).**
 Something is shading the cradle long enough to look like a coral. See

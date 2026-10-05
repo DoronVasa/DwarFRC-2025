@@ -16,6 +16,7 @@ world underneath it.
 """
 
 import sys
+import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 import protocol
 from input.bindings import Bindings
 from input.controller import ControllerReader
+from input.feedback import ControllerFeedback
 from network.discovery import Discovery
 from network.link import Link
 from ui.connection_status import ConnectionStatus
@@ -45,6 +47,10 @@ QComboBox { background:#262626; border:1px solid #3a3a3a; padding:3px; }
 """
 
 
+def _local_ms():
+    return int(time.monotonic() * 1000)
+
+
 class DriverStation(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -54,6 +60,8 @@ class DriverStation(QMainWindow):
 
         self.bindings = Bindings()
         self.controller = ControllerReader(self.bindings)
+        self.feedback = ControllerFeedback(self.controller,
+                                           self.bindings.data.get("feedback"))
         self.link = Link(self)
         self.discovery = Discovery(self)
 
@@ -181,6 +189,7 @@ class DriverStation(QMainWindow):
     def _on_telemetry(self, msg):
         self.telemetry_view.apply(msg)
         self.state_view.apply(msg)
+        self.feedback.on_telemetry(msg, _local_ms())
         self.status.set_rssi(msg.get("state", {}).get("wifi_rssi"))
 
     def _on_log(self, msg):
@@ -191,12 +200,14 @@ class DriverStation(QMainWindow):
         error = self.bindings.load()
         self.bindings.clear_edges()
         self._update_home_hint()
+        self.feedback.configure(self.bindings.data.get("feedback"))
         self.log_view.append_local(
             "WARN" if error else "INFO", error or "bindings reloaded")
 
     # --------------------------------------------------------------- tick
     def tick(self):
         snapshot = self.controller.poll()
+        self.feedback.tick(_local_ms())
         self.enable_toggle.set_controller_ok(snapshot.connected)
         self.status.set_controller(
             snapshot.connected, snapshot.name, snapshot.backend)

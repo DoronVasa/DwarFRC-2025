@@ -26,6 +26,9 @@ DEFAULTS = {
         "omega": {"source": "right_x", "invert": False, "scale": 0.8},
     },
     "actions": {},
+    # Controller outputs (input/feedback.py).
+    "feedback": {"mirror_status_leds": True, "rumble_on_coral_ms": 1000,
+                 "rumble_strength": 1.0},
     "fallback_axis_map": {
         "left_x": 0, "left_y": 1, "right_x": 2, "l2": 3, "r2": 4, "right_y": 5
     },

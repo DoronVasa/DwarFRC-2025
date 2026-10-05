@@ -32,6 +32,7 @@ from command_based import scheduler as scheduler_module
 from control_state import ControlState
 from hal.motor import Motor
 from hal.signal_light import SignalLight
+from status_leds import StatusLights, choose_for
 import routines
 from commands.routine import check_routines
 from robot_container import RobotContainer
@@ -51,6 +52,7 @@ class Robot:
 
         self.wdt = None
         self.signal_light = None      # built first thing in setup()
+        self.status_lights = None     # ...and the status LEDs straight after
         self.enabled = False          # effective state, after failsafe
         self.failsafe = True          # starts true: nothing heard yet
         self.loop_hz = 0.0
@@ -105,6 +107,10 @@ class Robot:
         # The RSL goes solid ("on and disabled") before anything else, so
         # the light is truthful from the first moment the firmware runs.
         self.signal_light = SignalLight()
+        # Common anode: every leg is built already OFF, before anything
+        # that could raise leaves them at full brightness.
+        self.status_lights = StatusLights(telemetry=self.telemetry)
+        self.telemetry.add_provider(self.status_lights.telemetry)
         gc.collect()
         self.telemetry.log("INFO", "boot: %s proto=%d" % (
             constants.DEVICE_ID, constants.PROTOCOL_VERSION))
@@ -180,6 +186,9 @@ class Robot:
             self.enforce_safe_state()
 
         self.scheduler.run()
+        # What the status LEDs show, from the same effective state as the
+        # RSL; task_status_lights draws it.
+        self.status_lights.select(choose_for(self.enabled, self.container))
 
         self._loop_count += 1
         window = t - self._loop_window_start
@@ -212,10 +221,25 @@ class Robot:
                 sleep = 0
             await asyncio.sleep_ms(sleep)
 
+    async def task_status_lights(self):
+        """Redraw the status LEDs every STATUS_LED_PERIOD_MS - the control
+        tick is too coarse to draw a 20 Hz blink evenly. Cosmetic: an error
+        here is logged once and never touches the control loop."""
+        failed = False
+        while True:
+            try:
+                self.status_lights.update(now_ms())
+            except Exception as e:
+                if not failed:
+                    self.telemetry.log("ERROR", "status LEDs: %r" % e)
+                failed = True
+            await asyncio.sleep_ms(constants.STATUS_LED_PERIOD_MS)
+
     async def run(self):
         self.setup()
         await asyncio.gather(
             self.task_control(),
+            self.task_status_lights(),
             self.link.task_wifi(),
             self.link.task_receive(),
             self.link.task_beacon(),

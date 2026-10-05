@@ -55,13 +55,15 @@ robot** (2026-10, first round of tuning done): the coral path (intake and
 straightinator held on L2/L1, the cradle detecting coral by a drop in
 ambient light, the automatic reverse), the robot's 7-state state machine
 (force EMPTY on D-pad left), and the RSL with the onboard LED as its twin
-(`ARCHITECTURE.md` §17). **Phase 3 step 2 is written and host-tested but
-not yet run on the robot:** the elevator (two continuous servos, the
-encoder, current-sensed homing and a safety latch), the arm, the gripper,
-the handoff and scoring routines, and every L1-L4 transition
-(`ARCHITECTURE.md` §18; bring-up in `docs/SETUP.md` §6d). Only the RGB
-status LEDs have pins in `constants.py` but no code. `ROADMAP.md` Phase 3
-sets the order. **Each mechanism's behaviour is specified by the human
+(`ARCHITECTURE.md` §17). **Phase 3 step 2 works on the robot too:** the
+elevator (two continuous servos, the encoder, current-sensed homing and a
+safety latch), the arm, the gripper, the handoff and scoring routines,
+and every L1-L4 transition (`ARCHITECTURE.md` §18). **Phase 3 step 3 is
+written and host-tested but not yet run on the robot:** the RGB status
+LEDs (a colour and blink for every state, routine, action and warning; a
+rainbow while disabled), mirrored on the DualSense's lightbar, and a
+rumble when the robot takes a coral (`ARCHITECTURE.md` §19; bring-up in
+`docs/SETUP.md` §6e). `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
 before it is written** — ask, don't infer it from the hardware.
 
 Five things a new agent should not re-derive:
@@ -131,7 +133,7 @@ inventing a new one.
   `pico/hal/`; `command_based/` holds the framework base classes only and
   should not accumulate robot-specific code.
 - Check `ROADMAP.md` before adding a mechanism. All the hardware now
-  exists and every mechanism has code; only the RGB status LEDs do not.
+  exists and every mechanism has code.
 - **Don't "simplify" the speed-matching layer**, even though it is
   currently a no-op. All four corners are 500 RPM now, so every scale is
   1.0 — but the first drivetrain had 330 vs 120 RPM gearboxes and a
@@ -164,6 +166,7 @@ pico/                    # MicroPython firmware
   robot_container.py         # builds the I2C bus + expander, subsystems, bindings
   state_machine.py           # EMPTY / HANDOFF / CORAL_IN_GRIPPER / L1-L4
   routines.py                 # poses, the handoff and scoring routines
+  status_leds.py              # the two RGB status LEDs: what they show, and drawing it
   telemetry.py                # telemetry snapshots + rate-limited logs
   secrets.example.py           # copy to secrets.py (gitignored)
   comms/                        # protocol.py, link.py, watchdog.py
@@ -176,15 +179,18 @@ pico/                    # MicroPython firmware
   hal/                               # motor.py (ABC), tb6612.py, mag3110.py,
                                      # mcp23017.py (direction pins), output_bit.py,
                                      # signal_light.py (RSL), light_sensor.py,
-                                     # servo.py, quadrature.py, ina226.py
+                                     # servo.py, quadrature.py, ina226.py,
+                                     # rgb_led.py
 
 pc/                      # PySide6 driver station
   app.py                 # always-on-top window, 50Hz control tick
   protocol.py             # mirrors pico/comms/protocol.py
   requirements.txt
   network/                 # link.py (control/telemetry), discovery.py (beacon)
-  input/                    # controller.py, bindings.py, bindings.json
-  ui/                        # enable_toggle, connection_status, telemetry_view, log_view
+  input/                    # controller.py, bindings.py, bindings.json,
+                            # feedback.py (lightbar mirror, rumble)
+  ui/                        # enable_toggle, connection_status, telemetry_view (plots),
+                             # state_view (state values, tabbed), log_view
 ```
 
 ## Where things live, when you need to change something
@@ -213,6 +219,9 @@ pc/                      # PySide6 driver station
 | elevator servo direction, trim, travel | `constants.py` "elevator" — `docs/SETUP.md` §6d |
 | the INA226 shunt resistor | `constants.INA226_SHUNT_OHMS` — read it off the board |
 | RSL blink timing | `constants.RSL_ON_MS` / `RSL_OFF_MS` |
+| a status LED colour or blink rate, the rainbow, brightness | `constants.STATUS_LEDS` / `STATUS_RAINBOW_MS` / `STATUS_LED_BRIGHTNESS` |
+| what wins when several apply (fault, handoff, scoring...) | `pico/status_leds.py` `choose()` |
+| the controller's lightbar mirror, the coral rumble (length, strength) | `pc/input/bindings.json` "feedback" |
 
 ## Conventions
 

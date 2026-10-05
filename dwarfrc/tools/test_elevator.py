@@ -660,6 +660,14 @@ def active(): return None if SM.active is None else SM.active.name
 def at_rest(): return SM.active is None and SM.at_pose()
 def settle(limit=1500, **kw): return until(at_rest, limit, **kw)
 def homing_done(**kw): return until(lambda: active() != "Home", 1500, **kw)
+def led(): return robot.status_lights.name
+def drawn():
+    """Draw the status LEDs now (main's LED task does this every 10 ms)
+    and return what LED 1's three legs are driven to, as 0..255."""
+    robot.status_lights.update(CLOCK())
+    duties = [x._duty for x in robot.status_lights.leds[0]._pwm]
+    if constants.RGB_ACTIVE_LOW: duties = [65535 - d for d in duties]
+    return tuple(d // 257 for d in duties)
 def at(state):
     pose = routines.POSES[state]
     return (abs(EL.position() - pose.elevator) <= constants.ELEVATOR_TOLERANCE_COUNTS
@@ -682,6 +690,10 @@ check("...the arm limp (nothing ever sent), the elevator not homed, the robot EM
       ARM.servo._pwm is None and not EL.homed and SM.state == EMPTY)
 check("...the INA226 found at boot, and its pack voltage is the battery telemetry (%s V)"
       % robot.read_battery(), rc.ina226.healthy and robot.read_battery() == 7.6)
+import status_leds
+check("status LEDs while disabled: the rainbow, drawn on both LEDs (%s)" % (drawn(),),
+      led() == "DISABLED" and drawn() == status_leds.wheel(CLOCK(), constants.STATUS_RAINBOW_MS)
+      and robot.status_lights.leds[1].rgb == robot.status_lights.leds[0].rgb)
 
 print("\n-- enable: homing --")
 n0 = len(LOGS)
@@ -692,6 +704,7 @@ check("enabled: homing starts on that same tick - the elevator DOWN at HOMING_SP
       active() == "Home" and routine() == "homing" and logged("homing (enabled)", n0)
       and pulses() == expect(-constants.HOMING_SPEED)
       and ARM.target == constants.HOMING_ARM_ANGLE and ARM.angle == constants.HOMING_ARM_ANGLE)
+check("status LEDs: HOMING from the enable tick", led() == "HOMING")
 stall_at = None
 for _ in range(500):
     tick()
@@ -706,6 +719,16 @@ check("...that spot is count 0: the robot's 0 is the bottom stop (the encoder re
 n = settle()
 check("then EMPTY's pose %r, at rest, servos at stop (%s ticks)" % (routines.POSES[EMPTY], n),
       n is not None and SM.state == EMPTY and at(EMPTY) and pulses() == expect(0) and EL.fault is None)
+check("status LEDs: EMPTY, drawn solid in its colour %s" % (drawn(),),
+      led() == "EMPTY" and drawn() == tuple(int(c * constants.STATUS_LED_BRIGHTNESS)
+                                            for c in constants.STATUS_LEDS["EMPTY"][0]))
+tick(held={"intake_coral"}, n=2)
+a = led()
+tick(held={"unjam_coral"}, n=2)
+b = led()
+tick()
+check("status LEDs: INTAKE while L2 intakes or L1 unjams (%s, %s), EMPTY again after" % (a, b),
+      a == b == "INTAKE" and led() == "EMPTY")
 n0 = len(LOGS)
 for action in ("elevator_l1", "elevator_l2", "elevator_l3", "elevator_l4", "score"): press(action)
 check("in EMPTY, X / O / Square / Triangle and score do nothing - and say why",
@@ -714,10 +737,14 @@ check("in EMPTY, X / O / Square / Triangle and score do nothing - and say why",
 
 print("\n-- a coral: the handoff --")
 tick(light=ROOM, n=20)
+corals = SM.corals_accepted
 until(lambda: SM.state == HANDOFF, light=DARK)
+check("corals_accepted counts the coral (the driver station rumbles on it)",
+      SM.corals_accepted == corals + 1)
 t_flag = CLOCK()
 check("the cradle flags a coral: HANDOFF, the pickup reverse runs, the handoff waits",
       SM.state == HANDOFF and rc.intake.mode == "pickup_reverse" and SM.active is None)
+check("...status LEDs HANDOFF from that tick (the delay counts as the handoff)", led() == "HANDOFF")
 press("elevator_l4", light=DARK)
 check("...level buttons do nothing in HANDOFF", SM.state == HANDOFF and SM.active is None)
 until(lambda: active() == "handoff", light=DARK)
@@ -727,7 +754,7 @@ trace = []
 while SM.state == HANDOFF and len(trace) < 1000:
     tick(light=DARK)
     trace.append(dict(step=routine(), pos=EL.position(), target=EL.target, speed=EL.speed,
-                      grip=GR.motor.duty(), arm=ARM.angle))
+                      grip=GR.motor.duty(), arm=ARM.angle, led=led()))
 order = []
 for e in trace:
     if not order or order[-1] != e["step"]: order.append(e["step"])
@@ -745,6 +772,8 @@ check("step 3: up to 5 with the gripper at 0.3",
       s3 and all(e["target"] == 5 and near(e["grip"], 0.3) for e in s3)
       and abs(trace[-1]["pos"] - 5) <= 1)
 tick(light=ROOM); settle()
+check("status LEDs: HANDOFF through every handoff step",
+      all(e["led"] == "HANDOFF" for e in trace if e["step"].startswith("handoff")))
 check("then at rest in the CORAL_IN_GRIPPER pose %r, gripper at GRIPPER_HOLD_SPEED"
       % (routines.POSES[CORAL_IN_GRIPPER],),
       SM.state == CORAL_IN_GRIPPER and at(CORAL_IN_GRIPPER)
@@ -761,15 +790,17 @@ check("score while still moving: ignored, and says why",
 settle()
 check("at the L4 pose %r: elevator %d, arm %s" % (routines.POSES[L4], EL.position(), ARM.angle),
       SM.state == L4 and at(L4) and near(PLANT.pos, routines.POSES[L4].elevator, 1.5))
+check("status LEDs: L4", led() == "L4")
 press("score")
 check("score at the pose: the L4 scoring routine", active() == "score L4")
 n0 = len(LOGS)
 press("elevator_l1")
 check("a level button DURING the scoring routine is ignored - and says why",
       SM.state == L4 and active() == "score L4" and logged("L1 ignored: score L4 is running", n0))
-held = []
+held, leds = [], []
 while SM.state == L4 and len(held) < 500:
-    held.append((EL.position(), GR.motor.duty())); tick()
+    held.append((EL.position(), GR.motor.duty())); leds.append(led()); tick()
+check("status LEDs: L4_SCORING throughout the scoring routine", set(leds) == set(["L4_SCORING"]))
 check("...the gripper pushes OUT throughout, the elevator holding L4",
       held and all(g == -1.0 for _, g in held)
       and all(abs(p - routines.POSES[L4].elevator) <= 1 for p, _ in held))
@@ -777,9 +808,11 @@ check("scoring done: EMPTY, and re-homing at once - arm to HOMING_ARM_ANGLE (EMP
       SM.state == EMPTY and active() == "Home" and ARM.target == constants.HOMING_ARM_ANGLE
       and logged("homing (after scoring)", n0))
 check("...with the gripper stopped for it, not left spinning outward", GR.motor.duty() == 0.0)
+check("status LEDs: HOMING after the score", led() == "HOMING")
 homing_done(); settle()
 check("...homed again - the carriage on the bottom stop reads 0 - and at the EMPTY pose",
       EL.homed and near(PLANT.pos, 0.0) and EL.position() == 0 and at(EMPTY))
+check("status LEDs: EMPTY again", led() == "EMPTY")
 
 print("\n-- levels --")
 check("another coral, handed off: CORAL_IN_GRIPPER", get_coral())
@@ -792,10 +825,11 @@ def cradle_dip():
     flagged = rc.cradle.detector.arrivals > flags
     tick(light=ROOM, n=20)
     return flagged
-n0 = len(LOGS)
+n0 = len(LOGS); corals = SM.corals_accepted
 flagged = cradle_dip()
 check("a cradle dip with a coral in the gripper is IGNORED: no pickup reverse, no warning, "
-      "state unchanged", flagged and SM.state == CORAL_IN_GRIPPER and SM.active is None
+      "state unchanged, no rumble", flagged and SM.state == CORAL_IN_GRIPPER and SM.active is None
+      and SM.corals_accepted == corals
       and rc.intake.mode == "stopped" and logged("cradle flag ignored in CORAL_IN_GRIPPER", n0)
       and not logged("second coral", n0) and not logged("pickup", n0))
 press("elevator_l3"); settle()
@@ -864,6 +898,8 @@ check("...and NOTHING moves afterwards: servos stopped, the arm frozen mid-move 
       % arm_at_trip,
       pulses() == expect(0) and ARM.angle == arm_at_trip
       and arm_at_trip < routines.POSES[L4].arm and not PLANT.stalled)
+check("status LEDs: ELEVATOR_STOPPED (orange, 20 Hz) while the fault is latched",
+      led() == "ELEVATOR_STOPPED")
 n0 = len(LOGS)
 press("elevator_l1"); press("score")
 check("while faulted, level buttons and score are refused, and say why",
@@ -871,7 +907,9 @@ check("while faulted, level buttons and score are refused, and say why",
       and logged("L1 ignored: the elevator is not ready", n0)
       and logged("score ignored: the elevator is not ready", n0)
       and not logged("still moving", n0))
-tick(enabled=False, n=5); tick(n=50)
+tick(enabled=False, n=5)
+check("status LEDs: disabled with the fault latched - the rainbow", led() == "DISABLED")
+tick(n=50)
 check("disable, re-enable: NOT re-homed - the fault waits for the operator, who is told",
       EL.fault is not None and SM.active is None and pulses() == expect(0)
       and logged("enabled with the elevator faulted", n0))
@@ -950,6 +988,7 @@ tick(enabled=False, light=DARK, n=25)
 tick(light=DARK)
 check("re-enabled: homes first, arm to the with-coral angle",
       active() == "Home" and ARM.target == constants.HOMING_ARM_ANGLE_WITH_CORAL)
+check("...status LEDs show HANDOFF, not HOMING: the homing is part of the handoff", led() == "HANDOFF")
 until(lambda: active() == "handoff", 1000, light=DARK)
 check("...then the handoff starts again from step 1", routine() == "handoff 1/3")
 until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=DARK); tick(light=ROOM); settle()
@@ -1053,6 +1092,10 @@ tick()
 tick(enabled=False, held={R1}, n=3)
 check("R1 while DISABLED does nothing", GR.motor.duty() == 0.0)
 tick(enabled=False, n=2); tick(); homing_done(); settle()
+until(lambda: robot.failsafe, send=False)
+check("the PC goes silent while asking for ENABLED: status LEDs go to the rainbow - they follow "
+      "the failsafe, like the RSL", robot.failsafe and robot.state.enabled and led() == "DISABLED")
+tick(); homing_done(); settle()
 
 print("\n-- forcing a state --")
 press("reset_state"); settle()
@@ -1106,6 +1149,7 @@ with patch_attrs(routines, HANDOFF=HOME_HANDOFF):
           "(the encoder %d counts out)" % d_before,
           d_before == 4 and pulses() == expect(-constants.HOMING_SPEED) and EL.mode == "homing"
           and ARM.target == 20)
+    check("...status LEDs stay HANDOFF while the HOME step homes", led() == "HANDOFF")
     n0 = len(LOGS)
     until(lambda: routine() != "handoff 2/3", 300, light=DARK)
     check("...done once the current says bottom: RE-ZEROED there (the drift is gone)",
@@ -1178,7 +1222,7 @@ check("...the sensor back, Home: homed", EL.homed and EL.fault is None and at(EM
 
 tm = {}
 for provider in robot.telemetry.providers: tm.update(provider())
-want = ("robot_state", "routine", "at_pose", "elevator_pos", "elevator_target", "elevator_mode",
+want = ("status_led", "activity", "corals_accepted", "robot_state", "routine", "at_pose", "elevator_pos", "elevator_target", "elevator_mode",
         "elevator_homed", "elevator_fault", "elevator_current", "elevator_speed", "arm_angle",
         "arm_target", "gripper_duty", "ina_ok", "ina_clipped")
 missing = sorted(set(want) - set(tm))

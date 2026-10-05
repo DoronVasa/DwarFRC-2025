@@ -78,6 +78,7 @@ class RobotStateMachine:
         self.state = EMPTY
         self.since_ms = now_ms()
         self.transitions = 0
+        self.corals_accepted = 0      # EMPTY -> HANDOFF: the DS rumbles on it
         self.enabled = False
 
         self.pickup_reverse = PickupReverseCommand(intake)
@@ -103,8 +104,12 @@ class RobotStateMachine:
     def _busy(self):
         """A routine or homing is running (a plain pose move is not busy:
         it can be retargeted)."""
-        return (self.active is not None
-                and not self.active.name.startswith("pose"))
+        return self.active is not None and self.activity() != "pose"
+
+    def activity(self):
+        """What the command this machine started is doing: "homing",
+        "handoff", "scoring", "pose", or None. The status LEDs show it."""
+        return None if self.active is None else self.active.kind
 
     # ------------------------------------------------------------- per tick
     def on_tick(self, enabled, now=None):
@@ -146,6 +151,7 @@ class RobotStateMachine:
                               "coral? reversing" % self.state)
             return
         self._go(HANDOFF, "cradle flagged a coral")
+        self.corals_accepted += 1
         if self.elevator is None:
             return
         if constants.HANDOFF_DELAY_MS <= 0:
@@ -185,7 +191,7 @@ class RobotStateMachine:
             return
         self._run(RoutineCommand(routines.SCORE[self.state], self.elevator,
                                  self.arm, self.gripper, self.intake,
-                                 on_done=self._score_done))
+                                 on_done=self._score_done), "scoring")
 
     def request_home(self):
         """The home button, in any state: clear an elevator fault and re-home.
@@ -221,7 +227,7 @@ class RobotStateMachine:
         (a routine's HOME step cut short), it homes first instead."""
         self.scheduler.cancel(self.pickup_reverse)
         self.handoff_at = None
-        homing = self.active is not None and self.active.name == "Home"
+        homing = self.activity() == "homing"
         if self.active is not None and not homing:
             command, self.active = self.active, None
             self.scheduler.cancel(command)
@@ -239,12 +245,12 @@ class RobotStateMachine:
         self._log("INFO", "homing (%s)" % reason)
         self._run(HomeCommand(self.elevator, self.arm, self.gripper,
                               with_coral=self.state != EMPTY,
-                              on_done=self._home_done))
+                              on_done=self._home_done), "homing")
 
     def _start_handoff(self):
         if self.state != HANDOFF or self.elevator is None:
             return
-        if self.active is not None and self.active.name == "Home":
+        if self.activity() == "homing":
             return                    # homing restarts it when it finishes
         if not self.elevator.can_move():
             self._log("WARN", "handoff waiting: the elevator is %s - "
@@ -253,7 +259,7 @@ class RobotStateMachine:
             return
         self._run(RoutineCommand(routines.HANDOFF, self.elevator, self.arm,
                                  self.gripper, self.intake,
-                                 on_done=self._handoff_done))
+                                 on_done=self._handoff_done), "handoff")
 
     def _move_to_pose(self):
         pose = routines.POSES.get(self.state)
@@ -265,9 +271,10 @@ class RobotStateMachine:
             arm=pose.arm, arm_speed=routines.POSE_ARM_SPEED, gripper=hold)])
         self._run(RoutineCommand(routine, self.elevator, self.arm,
                                  self.gripper, self.intake,
-                                 on_done=self._pose_done))
+                                 on_done=self._pose_done), "pose")
 
-    def _run(self, command):
+    def _run(self, command, kind):
+        command.kind = kind
         previous, self.active = self.active, command
         if previous is not None and previous is not command:
             self.scheduler.cancel(previous)
@@ -341,4 +348,6 @@ class RobotStateMachine:
             "robot_state_ms": now_ms() - self.since_ms,
             "routine": routine,
             "at_pose": self.at_pose() if self.elevator is not None else None,
+            "activity": self.activity(),
+            "corals_accepted": self.corals_accepted,
         }

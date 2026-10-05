@@ -37,6 +37,11 @@
     "triangle": "elevator_l4",
     "r2_button": "score"
   },
+  "feedback": {
+    "mirror_status_leds": true,
+    "rumble_on_coral_ms": 1000,
+    "rumble_strength": 1.0
+  },
   "fallback_axis_map": {
     "left_x": 0,
     "left_y": 1,

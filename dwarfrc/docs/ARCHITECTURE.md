@@ -5,9 +5,10 @@ harness. The rewire is finished (rev 2026-10, as built, and first power-up
 passed) and the drivetrain works on it** — the pin map and the MCP23017
 direction pins are done (§15) and the robot drives correctly (2026-10b).
 The coral path (intake, straightinator, cradle), the state machine and the
-RSL run on the robot (§17). The scoring end - elevator, arm, gripper,
-homing, the safety latch and the routines - is written and host-tested
-but not yet run on the robot (§18). §14 lists what the rewire changed,
+RSL run on the robot (§17), and so does the scoring end - elevator, arm,
+gripper, homing, the safety latch and the routines (§18). The RGB status
+LEDs and the controller's lightbar and rumble are written and host-tested
+but not yet run on the robot (§19). §14 lists what the rewire changed,
 and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
@@ -668,7 +669,9 @@ not, except where marked done below. In order:
      encoder gives position, current gives contact, and losing the I2C
      bus must fail to "no limit sensing, elevator disabled" rather than
      to "limits never trip".
-8. **The status LEDs are active low; the RSL is active high.** Both RGB
+8. ~~**The status LEDs are active low; the RSL is active high.**~~ —
+   **done** (`hal/rgb_led.py`, §19): built already off, polarity from
+   `constants.RGB_ACTIVE_LOW`. Both RGB
    LEDs are common anode (commons on 3V3), so a leg lights when its pin
    goes low and every duty must be inverted. The trap is that
    `duty_u16(0)` is full brightness, so the six LED pins must be driven
@@ -1280,3 +1283,117 @@ tools/test_elevator.py              # unit tests + the whole robot against a sim
 tools/elevator_bench.py             # on the Pico: jog, neutral trim, watch, arm, home
 pc/ui/state_view.py                 # the DS state values: header + tabs (2026-10)
 ```
+
+## 19. Status LEDs and controller feedback (Phase 3, step 3)
+
+Specified by the human (2026-10) as a table - every state, routine, action
+and warning mapped to a colour and blink - plus three wishes: a rainbow
+while disabled ("for the cool factor"), the handoff's colour to win over
+the homing inside it, and the DualSense to mirror the LEDs and rumble when
+the robot takes a coral.
+
+### What the LEDs show
+
+`constants.STATUS_LEDS` is the table, verbatim from the human's sheet:
+name -> ((r, g, b), blink Hz), 0 Hz = solid. Their convention: solid = a
+state, 4 Hz = an action, 10 Hz = a routine, 20 Hz = a warning.
+`status_leds.choose()` picks one entry; the first that applies wins:
+
+| Condition | Shows |
+|---|---|
+| disabled (the effective state, after the failsafe - like the RSL) | the rainbow |
+| elevator fault latched | ELEVATOR_STOPPED: orange, 20 Hz |
+| state HANDOFF - all of it: the delay, the pickup reverse, a homing before the routine, the routine's own HOME step | HANDOFF: red, 10 Hz |
+| a scoring routine | L1..L4_SCORING: the level's colour, 10 Hz |
+| homing (outside HANDOFF) | HOMING: yellow-green, 10 Hz |
+| L2 intaking or L1 unjamming | INTAKE: purple, 4 Hz |
+| otherwise | the state, solid: EMPTY blue, CORAL_IN_GRIPPER red, L1 light blue, L2 yellow, L3 green, L4 teal |
+
+The state machine tells the LEDs what it is doing through
+`RobotStateMachine.activity()` ("homing", "handoff", "scoring", "pose" or
+None) - every command it starts carries its kind - rather than through
+command names, which are the human's to edit in `routines.py`.
+
+**The rainbow** is the colour wheel at full saturation, once round every
+`STATUS_RAINBOW_MS` (6 s). Both LEDs always show the same colour - the two
+red legs share one PWM compare register (§14 item 8), so the hardware could
+not show two different hues anyway; the "scroll" is through time.
+
+**Drawing.** `color_at(pattern, t)` is pure; blinks are ON for the first
+half of every period, on the robot's clock (ms since boot) rather than
+restarted at each change, so the driver station can draw the same phase.
+The pattern is chosen in the control tick and drawn by its own task
+(`main.task_status_lights`) every `STATUS_LED_PERIOD_MS` (10 ms): at the
+control loop's 20 ms a 20 Hz blink cannot be drawn evenly. That task is
+cosmetic - an error in it is logged once and never touches control.
+`STATUS_LED_BRIGHTNESS` scales everything, lightbar included.
+
+**Hardware** (`hal/rgb_led.py`): every PWM is created already at "off"
+(duty 65535, common anode), so no leg flashes on at boot - the
+"drive them high early" rule - and the lights are built right after the
+RSL, before anything that could raise. Each leg takes its own frequency:
+LED 1's blue shares slice 4 with the gripper motor and runs at its
+20 kHz. A light that cannot be built is logged, never fatal.
+
+### The controller mirrors them
+
+The robot sends the pattern it chose in telemetry, `status_led`: name,
+colour, blink Hz, rainbow period, brightness. `pc/input/feedback.py` draws
+it with the same rule (a host test compares the two functions value for
+value), so the robot stays the one source of truth. It draws on the
+**robot's** clock, estimated from telemetry `t_ms` - the least-delayed
+packet wins, a reboot resets it - so blinks and the rainbow keep the
+LEDs' phase to within the WiFi + Bluetooth latency, not just their colour.
+With no telemetry for a second the robot's own watchdog has disabled it,
+so the lightbar shows the disabled rainbow, as the robot does.
+
+pygame 2.6 can rumble but has no lightbar call, so
+`ControllerReader.set_led` calls `SDL_JoystickSetLED` through ctypes in
+the copy of SDL that pygame itself loaded - it has to be that copy: the
+joystick handle belongs to it. The colour is sent only when it changes.
+`SDL_JOYSTICK_HIDAPI_PS5_RUMBLE=1` is set before SDL starts, because a
+DualSense over Bluetooth takes lightbar and rumble commands only in SDL's
+enhanced report mode.
+
+### Rumble when the robot takes a coral
+
+The state machine counts EMPTY -> HANDOFF as `corals_accepted` (a flag the
+state machine ignores is not counted). When the count goes up the driver
+station rumbles the controller for `rumble_on_coral_ms` (1000) at
+`rumble_strength` (1.0) - the "feedback" section of `bindings.json`, where
+`mirror_status_leds` also lives; Ctrl+R reloads it. A counter rather than
+a state change, so a lost telemetry packet cannot lose a rumble; the first
+value seen and a drop (a reboot) only reset the count. It rumbles when
+the cradle flags the coral - the handoff routine itself starts
+`HANDOFF_DELAY_MS` later.
+
+### Decided where the spec was silent - for the human to confirm
+
+1. **L1 (unjam) also shows INTAKE**, not just L2: both are the operator
+   running the intake. The automatic pickup reverse only ever happens in
+   HANDOFF, where red wins.
+2. **The whole HANDOFF state is red**, not only the routine: the 300 ms
+   before it, and the homing that runs first after a re-enable mid-handoff.
+3. **Disabled is always the rainbow**, a latched elevator fault included -
+   the DS shows the fault, and the LEDs turn orange on enable.
+4. **R1's gripper override has no colour of its own**: the LEDs keep
+   showing the state.
+5. **The rumble starts when the cradle flags the coral**, 300 ms before
+   the handoff routine itself starts.
+6. **The two LEDs always show the same thing**: the shared red register
+   makes anything else impossible.
+
+### Telemetry added
+
+`status_led` (the pattern), `activity`, `corals_accepted`. The driver
+station's Robot tab shows the pattern as a colour swatch with its name.
+
+### Files added
+
+```
+pico/status_leds.py        # choose + draw + StatusLights (the two LEDs)
+pico/hal/rgb_led.py        # one RGB LED: active low, built off, writes on change
+pc/input/feedback.py       # lightbar mirror (robot clock) + rumble on a coral
+tools/test_status.py       # choose / draw / driver / DS feedback / Pico-vs-DS parity
+```
+

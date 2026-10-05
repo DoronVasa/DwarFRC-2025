@@ -35,13 +35,16 @@ class Pin:
 
 
 class PWM:
-    def __init__(self, pin): self.pin = pin; self._duty = 0; self._freq = 0
+    def __init__(self, pin, freq=None, duty_u16=None):
+        self.pin = pin; self._freq = freq or 0
+        self._duty = 0 if duty_u16 is None else duty_u16
+        self.writes = []                 # every duty_u16 written, in order
     def freq(self, f=None):
         if f is None: return self._freq
         self._freq = f
     def duty_u16(self, d=None):
         if d is None: return self._duty
-        self._duty = d
+        self._duty = d; self.writes.append(d)
     def duty_ns(self, ns=None):
         if ns is None: return getattr(self, "_ns", 0)
         self._ns = ns
