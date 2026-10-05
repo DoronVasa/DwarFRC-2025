@@ -37,7 +37,7 @@ POSES = {
     "CORAL_IN_GRIPPER": Pose(elevator=6,  arm=85),
     "L1":               Pose(elevator=10, arm=80),     
     "L2":               Pose(elevator=2, arm=30),     
-    "L3":               Pose(elevator=17, arm=30),
+    "L3":               Pose(elevator=18, arm=30),
     "L4":               Pose(elevator=46, arm=30),  
 }
 
@@ -70,7 +70,7 @@ SCORE = {
     Step(gripper=0.0),
     ]),
     "L3": Routine("score L3", [
-    Step(elevator=15, elevator_speed=0.5, arm=35, arm_speed=0.6),
+    Step(elevator=16, elevator_speed=0.5, arm=35, arm_speed=0.6),
     Step(gripper=-1.0, time_ms=400),
     Step(arm=90, arm_speed=1.0, time_ms=200),
     Step(gripper=0.0),
