@@ -910,7 +910,7 @@ Source of truth: the docstring of `commands/coral_commands.py`. In short:
 | L2 pressed in any state but EMPTY | Ignored (one coral at a time) |
 | L1 and L2 together | L1 wins - unjam is not interruptible |
 | L1 pressed during the pickup reverse | Waits for the reverse, then takes over |
-| D-pad down | Always: from any state, enabled or not, mid-reverse included |
+| Force EMPTY (D-pad left; D-pad down until 2026-10) | Always: from any state, enabled or not, mid-reverse included |
 
 The held-binding detail is load-bearing and now documented on
 `RobotContainer.bind_held`: once a held command has been scheduled it
@@ -934,8 +934,8 @@ mid-handoff, or a grab misses, the state machine is the only record that
 a coral is waiting.
 
 Implemented in step 1: `EMPTY -> HANDOFF` on a flag, the pickup reverse on
-every flag whatever the state, L2 only in EMPTY, and `reset()` (D-pad
-down) cancelling everything the machine started. The state survives
+every flag in EMPTY and HANDOFF, L2 only in EMPTY, and `reset()` (force
+EMPTY) cancelling everything the machine started. The state survives
 disable on purpose: disabling the robot does not move the coral. Step 2
 added `HANDOFF -> CORAL_IN_GRIPPER` (the handoff routine, restarted after
 the homing that follows a re-enable) and every L1-L4 transition - the
@@ -1069,12 +1069,13 @@ stop and that encoder count becomes 0. No spike within
 `HOMING_TIMEOUT_MS` faults the elevator, and homing refuses to start
 without a working current sensor (it could never find the bottom).
 
-It runs on every enable, after every scoring routine, and on D-pad up in
-any state. Afterwards a robot holding a coral (CORAL_IN_GRIPPER, L1-L4)
+It runs on every enable, after every scoring routine, on the home button
+(D-pad down) in any state, and as a routine step written
+`Step(elevator=HOME)` (below). Afterwards a robot holding a coral (CORAL_IN_GRIPPER, L1-L4)
 goes to CORAL_IN_GRIPPER, HANDOFF restarts its handoff (still waiting out
 `HANDOFF_DELAY_MS` if the coral was flagged mid-homing), and EMPTY stays
 EMPTY - each in its pose. While homing runs, level and score buttons are
-refused and D-pad down changes the state but does not cut it short.
+refused, and forcing a state changes the state but does not cut it short.
 
 ### The safety latch
 
@@ -1097,7 +1098,7 @@ While it is latched **nothing on the scoring end moves**: the servos sit
 at their stop pulse, the arm is frozen where it was (Hold stops walking
 it), level and score buttons are refused with "the elevator is not
 ready", and **re-enabling does not re-home** - the operator is told
-instead. Only D-pad up clears it, and it homes straight after (pressed
+instead. Only the home button clears it, and it homes straight after (pressed
 while disabled, it clears the fault and homing runs on enable). Nothing
 clears it automatically, as the spec asks.
 
@@ -1111,7 +1112,7 @@ when everything it named has arrived and at least `time_ms` has passed.
 Step(elevator=10, elevator_speed=1.0, arm=0, arm_speed=1.0, gripper=0.0)
 ```
 
-Fields: `elevator` (counts), `elevator_speed` (0..1 cap), `arm` (deg),
+Fields: `elevator` (counts, or `HOME` - below), `elevator_speed` (0..1 cap), `arm` (deg),
 `arm_speed` (0..1), `gripper` / `intake` / `straightinator` (-1..1),
 `time_ms`, `timeout_ms`. **A field left out keeps doing what it was
 doing:** the elevator keeps holding its last target, the gripper keeps
@@ -1124,6 +1125,16 @@ interrupted - it stops the gripper and anything else it started; finished
 normally, its last outputs stand until the next command, and every
 routine the state machine runs is followed by a pose or by homing, which
 set them.
+
+**`Step(elevator=HOME)`** runs the homing sequence as that step's elevator
+move: down at `HOMING_SPEED` to the current spike, the encoder re-zeroed,
+then holding at 0. The step arrives once that is done and whatever else
+it names has arrived, so the arm and gripper move during it like any
+other step. It times out after `HOMING_TIMEOUT_MS` (+ `time_ms`). Added at
+the human's request after the first robot test: the handoff goes to the
+bottom anyway, so homing there re-zeroes the encoder for free. Cut short,
+it stops the elevator - un-homed, so forcing a state afterwards homes
+before it moves to the pose.
 
 **Why a table, not WPILib composition.** The human left the structure open
 and asked for routines that are easy to add, change and remove, with
@@ -1161,9 +1172,11 @@ still climbing - and score waits until the pose is actually reached.
 | L1-L4 | another level's button | that level | its pose |
 | L1-L4 | the same level's button again | CORAL_IN_GRIPPER | its pose |
 | L1-L4, at the pose | R2 (score) | EMPTY | that level's scoring routine, then homing, then EMPTY's pose |
-| any | D-pad up | after homing: as above | clears an elevator fault, homes |
-| any | D-pad down | EMPTY | cancels what the machine started (not homing); EMPTY's pose |
-| not EMPTY | cradle flags a coral | unchanged | pickup reverse only - a second coral is spat out |
+| any | home (D-pad down) | after homing: as above | clears an elevator fault, homes |
+| any | force EMPTY (D-pad left) | EMPTY | cancels what the machine started (not homing); EMPTY's pose |
+| any | force CORAL_IN_GRIPPER (D-pad up) | CORAL_IN_GRIPPER | the same, into CORAL_IN_GRIPPER's pose |
+| HANDOFF | cradle flags a coral | unchanged | pickup reverse only - a second coral is spat out |
+| CORAL_IN_GRIPPER, L1-L4 | cradle flags a coral | unchanged | **nothing** - ignored (logged INFO) |
 
 Refused, with the reason logged: a level button in EMPTY or HANDOFF, while
 homing or a routine runs, or with the elevator not homed or faulted (a
@@ -1172,7 +1185,9 @@ level, before the pose is reached, or with the elevator not ready.
 Disabled mid-routine, the state stays where it was - disabling does not
 move a coral - and the enable's homing picks it up: an interrupted
 handoff restarts from step 1, an interrupted score returns to
-CORAL_IN_GRIPPER (the coral may not have left).
+CORAL_IN_GRIPPER (the coral may not have left). The cradle is ignored
+while a coral is in the gripper: on the robot, the arm and gripper moving
+over it shaded it into false flags (the human's request, 2026-10).
 
 ### Controls (`pc/input/bindings.json`)
 
@@ -1180,10 +1195,28 @@ CORAL_IN_GRIPPER (the coral may not have left).
 |---|---|---|
 | X / O / Square / Triangle | `elevator_l1` .. `elevator_l4` | pressed again: back to CORAL_IN_GRIPPER |
 | R2 | `score` | only at a level's pose |
-| D-pad up | `home_elevator` | any state; also clears a fault while disabled |
-| D-pad down | `reset_state` | unchanged from step 1 |
+| D-pad down | `home_elevator` | any state; also clears a fault while disabled |
+| D-pad up | `force_coral_in_gripper` | any state, also while disabled |
+| D-pad left | `reset_state` (force EMPTY) | any state, also while disabled |
+| R1 (held) | `reverse_gripper` | the gripper out at `GRIPPER_EJECT_SPEED`, in any state |
 | L2 / L1 (held) | `intake_coral` / `unjam_coral` | moved from R2/R1 by the human after the first drive test |
 | R3 | `toggle_field_oriented` | moved here by the spec |
+
+The D-pad was rearranged after the first robot test (2026-10): down had
+been force EMPTY and up home, which the human found confusing.
+
+**R1, the gripper override.** For a coral the state machine does not
+know is there: while R1 is held the gripper runs out, whatever the state
+and whatever is running. `ReverseGripperCommand` requires nothing, so it
+never interrupts the routine, homing or Hold that owns the scoring end -
+it overrides only the gripper's output (`Gripper.set_override`), and on
+release the gripper returns to the speed that command last asked for.
+The state does not change, and it does nothing while disabled.
+
+**Force CORAL_IN_GRIPPER** is force EMPTY's twin: for a handoff that
+"failed" but grabbed the coral anyway, or a coral loaded by hand. Pressed
+while disabled it sets the state, moves nothing, and the enable's homing
+then uses the with-coral arm angle.
 
 The handoff has no button: it starts by itself `HANDOFF_DELAY_MS` after
 the cradle flags a coral (0 = at once, overlapping the pickup reverse).
@@ -1199,30 +1232,37 @@ the cradle flags a coral (0 = at once, overlapping the pickup reverse).
    grabbed.
 4. **A fault freezes the arm too,** not just the elevator; and the other
    four faults in the table above use the same latch.
-5. **Re-enabling a faulted robot does not home it.** D-pad up is the only
+5. **Re-enabling a faulted robot does not home it.** The home button is the only
    way back, enabled or not.
 6. **"Pressing twice"** is read as pressing the current level's button
    again (a quick double-tap does the same thing), and "the CORAL IN
    CRADLE position" as CORAL_IN_GRIPPER - there is no cradle pose.
-7. **D-pad down does not cancel homing**; homing ends in EMPTY's pose
+7. **Forcing a state does not cancel homing**; homing ends in its pose
    anyway.
 8. **`HANDOFF_DELAY_MS` = 300**, just after the 250 ms pickup reverse.
 9. **`GRIPPER_HOLD_SPEED` = 0**: the gripper is off while holding a coral.
 10. **`ELEVATOR_MOVE_TIMEOUT_MS` = 8000**, the bench sketch's value.
-11. **Not decided: a preloaded coral.** The robot boots EMPTY and nothing
-    can declare a coral already in the gripper at match start. The human
-    sees it as part of a proposed DS-side "Game Option" (a simulated FRC
-    match) that is not yet specified - `ROADMAP.md`.
+11. **A preloaded coral:** by hand, force CORAL_IN_GRIPPER while
+    disabled. Anything automatic belongs to the proposed DS-side "Game
+    Option" (a simulated FRC match), not yet specified - `ROADMAP.md`.
 
 ### Telemetry added
 
 `elevator_pos`, `elevator_target`, `elevator_mode`, `elevator_homed`,
 `elevator_fault`, `elevator_current`, `elevator_speed`,
 `elevator_skipped`, `arm_angle`, `arm_target`, `gripper_duty`, `ina_ok`,
-`ina_clipped`, `ina_error`, `routine`, `at_pose`; `battery_v` now comes
-from the INA226. The driver station plots servo current against
-position, which is the tuning view for homing and the latch, and shows
-`elevator_fault` in red with "D-pad up" while it is latched.
+`ina_clipped`, `ina_error`, `routine`, `at_pose`, `gripper_override`;
+`battery_v` now comes from the INA226. The driver station plots servo
+current against position, which is the tuning view for homing and the
+latch, and shows `elevator_fault` in red, naming the button bound to
+`home_elevator`, while it is latched.
+
+The driver station's state values outgrew one grid - rows fell off the
+bottom of the screen - so since 2026-10 they live in `pc/ui/state_view.py`:
+the robot's state, the routine and the elevator fault always in view, the
+rest in scrolling tabs (Robot, Scoring, Coral path, Drive, System) in the
+left column; the plots and the log share the right column with a
+draggable divider. Enter disables as well as Space, as in the FRC DS.
 
 ### Files added
 
@@ -1238,4 +1278,5 @@ pico/hal/quadrature.py              # hard-IRQ quadrature decoder
 pico/hal/ina226.py                  # servo current + pack voltage
 tools/test_elevator.py              # unit tests + the whole robot against a simulated elevator
 tools/elevator_bench.py             # on the Pico: jog, neutral trim, watch, arm, home
+pc/ui/state_view.py                 # the DS state values: header + tabs (2026-10)
 ```

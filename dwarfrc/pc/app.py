@@ -20,7 +20,7 @@ import sys
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QMainWindow, QVBoxLayout, QWidget
+    QApplication, QHBoxLayout, QMainWindow, QSplitter, QVBoxLayout, QWidget
 )
 
 import protocol
@@ -31,6 +31,7 @@ from network.link import Link
 from ui.connection_status import ConnectionStatus
 from ui.enable_toggle import EnableToggle
 from ui.log_view import LogView
+from ui.state_view import StateView
 from ui.telemetry_view import TelemetryView
 
 DARK = """
@@ -59,7 +60,9 @@ class DriverStation(QMainWindow):
         self.enable_toggle = EnableToggle()
         self.status = ConnectionStatus()
         self.telemetry_view = TelemetryView()
+        self.state_view = StateView()
         self.log_view = LogView()
+        self._update_home_hint()
 
         self._build_layout()
         self._wire()
@@ -72,33 +75,56 @@ class DriverStation(QMainWindow):
 
     # ------------------------------------------------------------- layout
     def _build_layout(self):
+        # Left: enable, connection, and the state values (tabbed and
+        # scrollable, so none fall off the screen). Right: plots over the
+        # log, with a draggable divider between them.
         left = QVBoxLayout()
         left.addWidget(self.enable_toggle)
         left.addWidget(self.status)
-        left.addStretch(1)
+        left.addWidget(self.state_view, 1)
 
-        right = QVBoxLayout()
-        right.addWidget(self.telemetry_view, 3)
-        right.addWidget(self.log_view, 2)
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(self.telemetry_view)
+        right.addWidget(self.log_view)
+        right.setStretchFactor(0, 2)
+        right.setStretchFactor(1, 1)
+        right.setSizes([650, 350])
+        right.setChildrenCollapsible(False)
 
         row = QHBoxLayout()
         row.addLayout(left, 1)
-        row.addLayout(right, 2)
+        row.addWidget(right, 2)
 
         central = QWidget()
         central.setLayout(row)
         self.setCentralWidget(central)
 
-        # Space always disables, from anywhere in the window.
-        kill = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
-        kill.setContext(Qt.ShortcutContext.ApplicationShortcut)
-        kill.activated.connect(
-            lambda: self.enable_toggle.force_disable("spacebar"))
+        # Space and Enter always disable, from anywhere in the window -
+        # Enter as in the FRC Driver Station (both Enter keys).
+        for key, name in ((Qt.Key.Key_Space, "spacebar"),
+                          (Qt.Key.Key_Return, "Enter"),
+                          (Qt.Key.Key_Enter, "Enter")):
+            kill = QShortcut(QKeySequence(key), self)
+            kill.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            kill.activated.connect(
+                lambda name=name: self._kill_key(name))
 
         reload_action = QAction("Reload bindings", self)
         reload_action.setShortcut(QKeySequence("Ctrl+R"))
         reload_action.triggered.connect(self._reload_bindings)
         self.addAction(reload_action)
+
+    def _kill_key(self, name):
+        self.enable_toggle.force_disable(name)
+        # Enter in the address field still applies the address too (which
+        # disables anyway): the shortcut would otherwise swallow it.
+        if name == "Enter" and self.status.manual_edit.hasFocus():
+            self.status.manual_apply.click()
+
+    def _update_home_hint(self):
+        home = [b for b, a in self.bindings.action_map().items()
+                if a == "home_elevator"]
+        self.state_view.set_home_button(home[0] if home else None)
 
     def _wire(self):
         self.link.telemetryReceived.connect(self._on_telemetry)
@@ -154,6 +180,7 @@ class DriverStation(QMainWindow):
 
     def _on_telemetry(self, msg):
         self.telemetry_view.apply(msg)
+        self.state_view.apply(msg)
         self.status.set_rssi(msg.get("state", {}).get("wifi_rssi"))
 
     def _on_log(self, msg):
@@ -163,6 +190,7 @@ class DriverStation(QMainWindow):
     def _reload_bindings(self):
         error = self.bindings.load()
         self.bindings.clear_edges()
+        self._update_home_hint()
         self.log_view.append_local(
             "WARN" if error else "INFO", error or "bindings reloaded")
 

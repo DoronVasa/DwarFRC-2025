@@ -9,8 +9,8 @@ Rules this widget enforces, not merely displays:
   - Disabling is always possible, always immediate, and never blocked by
     any precondition.
 
-Space is a global kill, mirroring the FRC Driver Station's habit of
-having one key that always disables regardless of focus within the app.
+Space and Enter are global kills, mirroring the FRC Driver Station's habit
+of having keys that always disable regardless of focus within the app.
 """
 
 from PySide6.QtCore import Qt, Signal
@@ -51,7 +51,7 @@ class EnableToggle(QWidget):
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint.setStyleSheet("color:#999; font-size:11px;")
 
-        self.kill = QPushButton("DISABLE  (Space)")
+        self.kill = QPushButton("DISABLE  (Space / Enter)")
         self.kill.setStyleSheet(
             "background:#2b2b2b; color:#ddd; padding:6px; font-weight:bold;")
         self.kill.clicked.connect(lambda: self.set_enabled(False, "kill button"))

@@ -57,6 +57,48 @@ class patch_attrs:
         for k, v in self.old.items(): setattr(self.module, k, v)
 def patched(**values): return patch_attrs(constants, **values)
 
+# ===================================================== the test profile
+# The shipped tuning (constants.py, routines.py) is the human's to change at
+# any time, so every behaviour test below runs on a FIXED profile - the
+# spec's starting values - and cannot break when a number is tuned. The
+# shipped values are checked twice instead: valid, here, and played through
+# the simulator at the very end ("the shipped tuning").
+from commands.routine import HOME
+print("\n== the shipped tuning is valid ==")
+w = check_routines(routines.POSES, routines.HANDOFF, routines.SCORE)
+check("the shipped poses and routines pass check_routines%s" % (": %s" % w if w else ""), w == [])
+w = constants.check_fractions()
+check("the shipped constants pass check_fractions%s" % (": %s" % w if w else ""), w == [])
+PROFILE = dict(
+    ELEVATOR_MAX_COUNTS=60, ELEVATOR_TOLERANCE_COUNTS=1, ELEVATOR_PROP_BAND_COUNTS=4,
+    ELEVATOR_MIN_DRIVE=0.3, ELEVATOR_MOVE_TIMEOUT_MS=8000,
+    HOMING_SPEED=0.75, HOMING_ARM_ANGLE=30, HOMING_ARM_ANGLE_WITH_CORAL=50,
+    HOMING_CURRENT_A=0.7, HOMING_CURRENT_MS=80, HOMING_TIMEOUT_MS=10000,
+    SAFETY_CURRENT_A=0.75, SAFETY_CURRENT_MS=200,
+    INA226_SHUNT_OHMS=0.1, INA226_RETRY_MS=500, INA226_STALE_MS=100,
+    ARM_MIN_US=544, ARM_MAX_US=2400, ARM_MIN_ANGLE=0, ARM_MAX_ANGLE=180,
+    ARM_MAX_DEG_PER_S=600, ARM_SETTLE_MS=150,
+    GRIPPER_HOLD_SPEED=0.0, GRIPPER_EJECT_SPEED=1.0, HANDOFF_DELAY_MS=300,
+    PICKUP_REVERSE_MS=250, CRADLE_DROP_FRACTION=0.5, CRADLE_DROP_MS=100,
+    CRADLE_REARM_MS=300, CRADLE_MIN_AMBIENT=1500,
+    CRADLE_BASELINE_FALL_MS=5000, CRADLE_BASELINE_RISE_MS=250,
+)
+SHIPPED_CONSTANTS = dict((k, getattr(constants, k)) for k in PROFILE)
+SHIPPED_ROUTINES = dict((k, getattr(routines, k)) for k in (
+    "POSES", "HANDOFF", "SCORE", "POSE_ELEVATOR_SPEED", "POSE_ARM_SPEED"))
+for k, v in PROFILE.items(): setattr(constants, k, v)
+routines.POSES = {
+    "EMPTY": Pose(elevator=0, arm=30), "CORAL_IN_GRIPPER": Pose(elevator=0, arm=50),
+    "L1": Pose(elevator=10, arm=80), "L2": Pose(elevator=20, arm=90),
+    "L3": Pose(elevator=34, arm=100), "L4": Pose(elevator=48, arm=110)}
+routines.HANDOFF = Routine("handoff", [
+    Step(elevator=10, elevator_speed=1.0, arm=0, arm_speed=1.0, gripper=0.0),
+    Step(elevator=0,  elevator_speed=0.5, arm=0, arm_speed=1.0, gripper=1.0),
+    Step(elevator=5,  elevator_speed=1.0, arm=0, arm_speed=1.0, gripper=0.3)])
+routines.SCORE = dict((lvl, Routine("score " + lvl, [Step(gripper=-1.0, time_ms=600)]))
+                      for lvl in ("L1", "L2", "L3", "L4"))
+routines.POSE_ELEVATOR_SPEED = routines.POSE_ARM_SPEED = 1.0
+
 TICK = constants.CONTROL_LOOP_PERIOD_MS
 STOP_US = constants.ELEVATOR_SERVO_STOP_US
 def ticks_for(ms): return -(-ms // TICK)       # whole ticks covering ms
@@ -280,8 +322,8 @@ check("...held one tick longer - SAFETY_CURRENT_MS in all: TRIPPED (%s)" % el.fa
       el.fault is not None and "current spike" in el.fault)
 check("...servos at stop, idle, home forgotten",
       pulses_of(el) == expect(0) and el.mode == "idle" and not el.homed)
-check("...logged once, as an ERROR that names D-pad up",
-      [lvl for lvl, _ in tel.logs[n0:]] == ["ERROR"] and "D-pad up" in tel.logs[-1][1])
+check("...logged once, as an ERROR that says to press home",
+      [lvl for lvl, _ in tel.logs[n0:]] == ["ERROR"] and "press home" in tel.logs[-1][1])
 first = el.fault
 el.trip("something later"); sense(0.8, 1000)
 check("the latch holds and keeps the FIRST reason (the root cause); no second log",
@@ -290,7 +332,7 @@ refused = el.go_to(10); el.control()
 check("faulted: go_to refused, control() drives nothing",
       refused is False and el.speed == 0.0 and pulses_of(el) == expect(0))
 el.clear_fault()
-check("clear_fault() (D-pad up's job): the fault goes, but it must re-home before it moves",
+check("clear_fault() (the home button's job): the fault goes, but it must re-home before it moves",
       el.fault is None and not el.homed and el.go_to(10) is False)
 
 el.start_homing(); sense(0.8, constants.HOMING_CURRENT_MS + TICK); el.finish_homing(); el.go_to(30)
@@ -372,7 +414,13 @@ G_IN = 0 if constants.MECHANISM_INVERTED["gripper"] else 1
 grip.set(0.5)
 check("+ (pull IN) on the expander as MECHANISM_INVERTED says (GPB4 / GPB5)",
       gbus.pin(12) == G_IN and gbus.pin(13) == 1 - G_IN)
-grip.stop()
+grip.set(0.3); grip.set_override(-1.0)
+a = grip.motor.duty(); grip.set(0.7); b = grip.motor.duty()
+grip.set_override(None); c = grip.motor.duty()
+check("an override wins over set() while it lasts (%s, %s), and lets go to the last set() (%s)"
+      % (a, b, c), a == -1.0 and b == -1.0 and near(c, 0.7))
+grip.set_override(-1.0); grip.stop()
+check("stop() clears the override too", grip.override is None and grip.motor.duty() == 0.0)
 
 # ========================================================= routine player
 print("\n== routine player ==")
@@ -381,13 +429,17 @@ class StubElevator(Subsystem):
     def __init__(s):
         Subsystem.__init__(s, "StubElevator")
         s.fault = None; s.target = None; s.cap = None; s.arrived = False; s.homed = True
+        s.mode = "position"
     def go_to(s, target, max_speed=1.0):
         if not s.homed or s.fault: return False
         s.target, s.cap, s.arrived = target, max_speed, False; return True
     def control(s): pass
     def at_target(s): return s.arrived
     def trip(s, reason): s.fault = reason
-    def stop(s): pass
+    def start_homing(s): s.mode = "homing"; s.contact = False; return True
+    def drive_homing(s): pass
+    def finish_homing(s): s.mode = "position"; s.target = 0; s.arrived = True
+    def stop(s): s.mode = "idle"
 
 se = StubElevator(); sa = Arm(); sa.setup(); sg = Gripper()    # no motor: records speed
 results = []
@@ -442,6 +494,17 @@ cut = RoutineCommand(r, se, sa, sg); cut.initialize()
 se.fault = "jam"; CLOCK.advance(TICK); cut.execute()
 check("the elevator faulting mid-routine ends it: 'fault'", cut.result == "fault")
 se.fault = None
+homer = RoutineCommand(Routine("h", [Step(elevator=HOME), Step(gripper=0.5, time_ms=100)]),
+                       se, sa, sg, on_done=note)
+homer.initialize()
+CLOCK.advance(TICK); homer.execute(); waiting = homer.index == 0 and se.mode == "homing"
+se.contact = True; CLOCK.advance(TICK); homer.execute()
+check("a HOME step homes, and arrives only once the bottom is found",
+      waiting and homer.index == 1 and se.mode == "position")
+cut = RoutineCommand(Routine("h", [Step(elevator=HOME)]), se, sa, sg)
+cut.initialize(); CLOCK.advance(TICK); cut.execute(); cut.end(True)
+check("...and one cut short stops the elevator - never left driving down", se.mode == "idle")
+se.mode = "position"
 imcp = MCP23017(FakeMCPBus()); imcp.init()
 intake = Intake(imcp); intake.setup()
 spit = RoutineCommand(Routine("spit", [Step(intake=-0.5)]), se, sa, sg, intake)
@@ -453,7 +516,13 @@ check("...intake -0.5, the straightinator left as it was (stopped)",
 # ============================================================ the checks
 print("\n== pose and routine checks ==")
 w = check_routines(routines.POSES, routines.HANDOFF, routines.SCORE)
-check("the shipped poses and routines are clean%s" % (": %s" % w if w else ""), w == [])
+check("the test profile's poses and routines are clean%s" % (": %s" % w if w else ""), w == [])
+w = check_routines(routines.POSES, Routine("h", [Step(elevator=HOME, arm=10)]), routines.SCORE)
+check("...a step may home (elevator=HOME)", w == [])
+w = check_routines(dict(routines.POSES, L1=Pose(elevator=HOME, arm=10)), routines.HANDOFF,
+                   routines.SCORE)
+check("...but a pose may not - it is flagged, not a crash at boot",
+      len(w) == 1 and "pose L1: elevator" in w[0])
 poses = dict(routines.POSES); del poses["L2"]
 poses["L4"] = Pose(elevator=constants.ELEVATOR_MAX_COUNTS + 5, arm=90)
 poses["L1"] = Pose(elevator=10, arm=-10)
@@ -467,7 +536,7 @@ check("...and catch a missing pose, a pose past the top, an arm past its limit, 
           "elevator -1", "elevator_speed 1.5", "arm 200", "gripper -2.0", "negative time_ms")))
 check("...and a routine with no steps",
       any("no steps" in x for x in check_routines(routines.POSES, Routine("e", []), routines.SCORE)))
-check("check_fractions() is clean with the shipped values", constants.check_fractions() == [])
+check("check_fractions() is clean with the test profile", constants.check_fractions() == [])
 with patched(SAFETY_CURRENT_A=0.9):
     w = constants.check_fractions()
     check("...warns when a current threshold is past what the shunt can read (0.9 A > 0.82 A)",
@@ -509,7 +578,7 @@ class Plant:
     cannot move - a hard stop, a jam, the other servo - draws stall
     current. The robot does not know where the bottom is until it homes."""
     FULL_SPEED = 40.0             # counts per second at full servo speed
-    STALL_A = 0.80                # over both thresholds, under the 0.82 A clip
+    STALL_A = 1.0                 # past the 0.1 ohm shunt's clip: reads a pinned 0.82 A
     def __init__(s, start):
         s.pos = float(start); s.top = constants.ELEVATOR_MAX_COUNTS + 2.0
         s.jam = None; s.stalled = False
@@ -537,6 +606,10 @@ class Plant:
         s.stalled = blocked or p[0] * p[1] < 0
         CHIP.current = s.STALL_A if s.stalled else (0.10 + 0.30 * abs(v) if v else 0.01)
         s._turn()
+    def slip(s, counts):
+        """The encoder gains counts with the carriage standing still - the
+        drift a re-zero exists to remove."""
+        s.wheel.turn(-counts if s.flipped else counts)
     def nudge(s, counts):
         """Something outside moves the carriage - a bump, a sag."""
         s.pos = max(0.0, min(s.top, s.pos + counts)); s._turn()
@@ -710,14 +783,26 @@ check("...homed again - the carriage on the bottom stop reads 0 - and at the EMP
 
 print("\n-- levels --")
 check("another coral, handed off: CORAL_IN_GRIPPER", get_coral())
+def cradle_dip():
+    """Shade the cradle until it flags, as an arm passing over it would."""
+    flags = rc.cradle.detector.arrivals
+    tick(light=ROOM, n=20)
+    until(lambda: rc.cradle.detector.arrivals > flags, 100, light=DARK)
+    tick(light=DARK, n=5)
+    flagged = rc.cradle.detector.arrivals > flags
+    tick(light=ROOM, n=20)
+    return flagged
 n0 = len(LOGS)
-tick(light=ROOM, n=20)
-until(lambda: rc.intake.mode == "pickup_reverse", 100, light=DARK)
-check("a SECOND coral flagged with one in the gripper: reversed out, state unchanged, warned",
-      SM.state == CORAL_IN_GRIPPER and logged("second coral", n0))
-tick(light=ROOM, n=40)
-check("...and no handoff follows it", SM.state == CORAL_IN_GRIPPER and SM.active is None)
+flagged = cradle_dip()
+check("a cradle dip with a coral in the gripper is IGNORED: no pickup reverse, no warning, "
+      "state unchanged", flagged and SM.state == CORAL_IN_GRIPPER and SM.active is None
+      and rc.intake.mode == "stopped" and logged("cradle flag ignored in CORAL_IN_GRIPPER", n0)
+      and not logged("second coral", n0) and not logged("pickup", n0))
 press("elevator_l3"); settle()
+n0 = len(LOGS)
+flagged = cradle_dip()
+check("...and at a level (L3) too", flagged and SM.state == L3 and rc.intake.mode == "stopped"
+      and logged("cradle flag ignored in L3", n0))
 check("Square: L3, at its pose", SM.state == L3 and at(L3))
 press("elevator_l3")
 check("Square AGAIN: back to CORAL_IN_GRIPPER", SM.state == CORAL_IN_GRIPPER)
@@ -738,14 +823,14 @@ n0 = len(LOGS); press("score")
 check("score in CORAL_IN_GRIPPER: ignored - only from a level",
       SM.state == CORAL_IN_GRIPPER and SM.active is None and logged("score ignored: not at a level", n0))
 
-print("\n-- D-pad up --")
+print("\n-- Home --")
 press("elevator_l2"); settle()
 n0 = len(LOGS)
 swing_from = ARM.angle
 press("home_elevator")
-check("D-pad up at L2: homes, arm to HOMING_ARM_ANGLE_WITH_CORAL (a coral is held)",
+check("Home at L2: homes, arm to HOMING_ARM_ANGLE_WITH_CORAL (a coral is held)",
       active() == "Home" and ARM.target == constants.HOMING_ARM_ANGLE_WITH_CORAL
-      and logged("homing (D-pad up)", n0))
+      and logged("homing (home button)", n0))
 check("...the elevator already driving down while the arm is still swinging (%.0f deg, from %.0f "
       "to %d): arm and elevator move together" % (ARM.angle, swing_from,
                                                   constants.HOMING_ARM_ANGLE_WITH_CORAL),
@@ -792,7 +877,7 @@ check("disable, re-enable: NOT re-homed - the fault waits for the operator, who 
       and logged("enabled with the elevator faulted", n0))
 PLANT.jam = None
 press("home_elevator")
-check("D-pad up: fault cleared, homing at once with the WITH-CORAL arm angle (state L4)",
+check("Home: fault cleared, homing at once with the WITH-CORAL arm angle (state L4)",
       EL.fault is None and active() == "Home"
       and ARM.target == constants.HOMING_ARM_ANGLE_WITH_CORAL)
 homing_done(); settle()
@@ -813,7 +898,7 @@ check("the sensor coming back clears nothing: still latched, still stopped",
       EL.fault is not None and rc.ina226.healthy and pulses() == expect(0))
 tick(enabled=False, n=3)
 press("home_elevator", enabled=False)
-check("D-pad up while DISABLED: clears the fault, moves nothing",
+check("Home while DISABLED: clears the fault, moves nothing",
       EL.fault is None and SM.active is None and pulses() == expect(0))
 tick()
 check("...and homing runs on enable", active() == "Home")
@@ -835,7 +920,7 @@ check("a pose past the REAL top of travel stalls into the top stop and trips the
       % EL.fault, EL.fault is not None and "current spike" in EL.fault and near(PLANT.pos, PLANT.top))
 PLANT.top = constants.ELEVATOR_MAX_COUNTS + 2.0
 press("home_elevator"); homing_done(); settle()
-check("...D-pad up: homed, CORAL_IN_GRIPPER", EL.fault is None and SM.state == CORAL_IN_GRIPPER
+check("...Home: homed, CORAL_IN_GRIPPER", EL.fault is None and SM.state == CORAL_IN_GRIPPER
       and at(CORAL_IN_GRIPPER))
 
 print("\n-- interruptions --")
@@ -851,7 +936,7 @@ check("re-enabled: homes, with the with-coral arm angle",
 homing_done(); settle()
 check("...then CORAL_IN_GRIPPER", SM.state == CORAL_IN_GRIPPER and at(CORAL_IN_GRIPPER))
 press("reset_state"); settle()
-check("D-pad down holding a coral (it fell out, say): EMPTY and its pose", SM.state == EMPTY and at(EMPTY))
+check("Force EMPTY holding a coral (it fell out, say): EMPTY and its pose", SM.state == EMPTY and at(EMPTY))
 
 tick(light=ROOM, n=20)
 until(lambda: SM.state == HANDOFF, light=DARK)
@@ -875,7 +960,7 @@ tick(light=ROOM, n=20)
 until(lambda: SM.state == HANDOFF, light=DARK)
 until(lambda: routine() == "handoff 2/3", 300, light=DARK)
 press("reset_state", light=DARK)
-check("D-pad down mid-handoff: EMPTY at once, the handoff cancelled, the gripper stopped",
+check("Force EMPTY mid-handoff: EMPTY at once, the handoff cancelled, the gripper stopped",
       SM.state == EMPTY and active() == "pose EMPTY" and GR.motor.duty() == 0.0)
 tick(light=ROOM); settle()
 check("...and the robot goes to EMPTY's pose", at(EMPTY))
@@ -921,29 +1006,161 @@ with patched(HANDOFF_DELAY_MS=0):
     until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=DARK); tick(light=ROOM); settle()
 press("reset_state"); settle()
 
+n0 = len(LOGS)
+tick(light=ROOM, n=20)
+until(lambda: SM.state == HANDOFF, light=DARK)
+labels = []
+def note_label():
+    if routine() and (not labels or labels[-1] != routine()): labels.append(routine())
+for _ in range(20): tick(light=ROOM); note_label()      # the cradle re-arms
+until(lambda: logged("second coral", n0), 50, light=DARK)
+check("a SECOND coral flagged during the handoff: warned, and reversed out",
+      logged("second coral", n0) and rc.intake.mode == "pickup_reverse")
+for _ in range(400):
+    tick(light=ROOM); note_label()
+    if SM.state == CORAL_IN_GRIPPER: break
+check("...but the handoff is NOT restarted - its steps ran once, in order: %s" % labels,
+      labels[:3] == ["handoff 1/3", "handoff 2/3", "handoff 3/3"] and labels.count("handoff 1/3") == 1)
+settle(); press("reset_state"); settle()
+
+print("\n-- R1: the gripper out, in any state --")
+R1 = "reverse_gripper"
+tick(held={R1}, n=3)
+check("R1 held in EMPTY: the gripper runs OUT at GRIPPER_EJECT_SPEED, nothing else changes",
+      near(GR.motor.duty(), -constants.GRIPPER_EJECT_SPEED) and SM.state == EMPTY
+      and SM.active is None and pulses() == expect(0))
+tick()
+check("...released: back to what the pose asked for (off)", GR.motor.duty() == 0.0)
+with patched(GRIPPER_EJECT_SPEED=0.4):
+    tick(held={R1}, n=2)
+    check("GRIPPER_EJECT_SPEED is read from constants (0.4)", near(GR.motor.duty(), -0.4))
+    tick()
+tick(light=ROOM, n=20)
+until(lambda: SM.state == HANDOFF, light=DARK)
+until(lambda: routine() == "handoff 2/3", 300, light=DARK)
+tick(held={R1}, light=DARK, n=3)
+check("R1 during the handoff: the gripper runs out, and the handoff carries on under it",
+      near(GR.motor.duty(), -1.0) and active() == "handoff" and SM.state == HANDOFF)
+tick(light=DARK)
+check("...released mid-routine: the gripper is back to what the step asked for (%s)" % GR.speed,
+      GR.speed > 0 and near(GR.motor.duty(), GR.speed))
+until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=DARK); tick(light=ROOM); settle()
+press("elevator_l4"); settle()
+tick(held={R1}, n=25)
+check("R1 at L4: the gripper runs out while the elevator holds L4 - the state stays L4",
+      near(GR.motor.duty(), -1.0) and SM.state == L4 and at(L4) and SM.active is None)
+tick()
+tick(enabled=False, held={R1}, n=3)
+check("R1 while DISABLED does nothing", GR.motor.duty() == 0.0)
+tick(enabled=False, n=2); tick(); homing_done(); settle()
+
+print("\n-- forcing a state --")
+press("reset_state"); settle()
+press("force_coral_in_gripper")
+check("Force CORAL_IN_GRIPPER from EMPTY: that state at once, moving to its pose",
+      SM.state == CORAL_IN_GRIPPER and active() == "pose CORAL_IN_GRIPPER")
+settle()
+check("...and at rest in it", at(CORAL_IN_GRIPPER))
+press("reset_state"); settle()
+tick(light=ROOM, n=20)
+until(lambda: SM.state == HANDOFF, light=DARK)
+until(lambda: routine() == "handoff 2/3", 300, light=DARK)
+press("force_coral_in_gripper", light=DARK)
+check("Force CORAL_IN_GRIPPER mid-handoff (it grabbed the coral after all): the handoff is "
+      "cancelled, CORAL_IN_GRIPPER and its pose",
+      SM.state == CORAL_IN_GRIPPER and active() == "pose CORAL_IN_GRIPPER")
+tick(light=ROOM); settle()
+press("reset_state"); settle()
+tick(enabled=False, n=3)
+press("force_coral_in_gripper", enabled=False)
+check("Force CORAL_IN_GRIPPER while DISABLED (a coral loaded by hand): the state changes, "
+      "nothing moves", SM.state == CORAL_IN_GRIPPER and SM.active is None and pulses() == expect(0))
+tick()
+check("...and the enable's homing uses the with-coral arm angle",
+      active() == "Home" and ARM.target == constants.HOMING_ARM_ANGLE_WITH_CORAL)
+homing_done(); settle()
+check("...ending in CORAL_IN_GRIPPER's pose", SM.state == CORAL_IN_GRIPPER and at(CORAL_IN_GRIPPER))
+press("reset_state"); settle()
+press("home_elevator"); homing = SM.active; press("force_coral_in_gripper")
+check("Force CORAL_IN_GRIPPER during homing: the state changes, the SAME homing carries on",
+      SM.state == CORAL_IN_GRIPPER and SM.active is homing)
+homing_done(); settle()
+check("...and lands in CORAL_IN_GRIPPER's pose", at(CORAL_IN_GRIPPER))
+press("reset_state"); settle()
+
+print("\n-- a routine step that homes (elevator=HOME) --")
+HOME_HANDOFF = Routine("handoff", [
+    Step(elevator=10, arm=0, gripper=0.0),
+    Step(elevator=HOME, arm=20, arm_speed=0.5, gripper=1.0),
+    Step(elevator=5, gripper=0.3)])
+def drift(): return EL.position() - int(math.floor(PLANT.pos + 0.5))
+with patch_attrs(routines, HANDOFF=HOME_HANDOFF):
+    tick(light=ROOM, n=20)
+    until(lambda: SM.state == HANDOFF, light=DARK)
+    until(lambda: active() == "handoff", light=DARK)
+    PLANT.slip(4)                                     # the encoder drifts 4 counts
+    until(lambda: routine() == "handoff 2/3", 300, light=DARK)
+    d_before = drift()
+    tick(light=DARK)
+    check("the HOME step: the elevator DOWN at HOMING_SPEED, the arm moving at the same time "
+          "(the encoder %d counts out)" % d_before,
+          d_before == 4 and pulses() == expect(-constants.HOMING_SPEED) and EL.mode == "homing"
+          and ARM.target == 20)
+    n0 = len(LOGS)
+    until(lambda: routine() != "handoff 2/3", 300, light=DARK)
+    check("...done once the current says bottom: RE-ZEROED there (the drift is gone)",
+          routine() == "handoff 3/3" and EL.homed and logged("elevator homed", n0)
+          and drift() == 0 and EL.fault is None)
+    until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=DARK); tick(light=ROOM); settle()
+    check("...and the handoff completes: CORAL_IN_GRIPPER", at(CORAL_IN_GRIPPER))
+    press("reset_state"); settle()
+    tick(light=ROOM, n=20)
+    until(lambda: SM.state == HANDOFF, light=DARK)
+    until(lambda: routine() == "handoff 2/3", 300, light=DARK)
+    tick(light=DARK)
+    tick(enabled=False, light=DARK)
+    check("disabled during a HOME step: servos stopped, not homed, still HANDOFF",
+          pulses() == expect(0) and EL.mode == "idle" and not EL.homed and SM.state == HANDOFF)
+    tick(enabled=False, light=DARK, n=10); tick(light=DARK)
+    until(lambda: active() == "handoff", 1000, light=DARK)
+    check("...re-enabled: homes, then the handoff starts again from step 1", routine() == "handoff 1/3")
+    until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=DARK); tick(light=ROOM); settle()
+    check("...and completes", SM.state == CORAL_IN_GRIPPER and at(CORAL_IN_GRIPPER) and EL.fault is None)
+    press("reset_state"); settle()
+    tick(light=ROOM, n=20)
+    until(lambda: SM.state == HANDOFF, light=DARK)
+    until(lambda: routine() == "handoff 2/3", 300, light=DARK)
+    tick(light=DARK)
+    press("reset_state", light=DARK)
+    check("Force EMPTY during a HOME step: EMPTY, and - the elevator now un-homed - it homes "
+          "rather than sit idle", SM.state == EMPTY and active() == "Home"
+          and pulses() == expect(-constants.HOMING_SPEED))
+    tick(light=ROOM); homing_done(); settle()
+    check("...ending homed in EMPTY's pose", EL.homed and at(EMPTY) and EL.fault is None)
+
 print("\n-- homing problems --")
 check("another coral: CORAL_IN_GRIPPER", get_coral())
-press("home_elevator"); press("reset_state")
-check("D-pad down DURING homing: EMPTY at once, but the homing carries on",
-      SM.state == EMPTY and active() == "Home")
+press("home_elevator"); homing = SM.active; press("reset_state")
+check("Force EMPTY DURING homing: EMPTY at once, but the SAME homing carries on",
+      SM.state == EMPTY and SM.active is homing)
 homing_done(); settle()
 check("...and lands in EMPTY's pose", SM.state == EMPTY and EL.homed and at(EMPTY))
 press("home_elevator")
-check("D-pad up in EMPTY: homes, with the plain HOMING_ARM_ANGLE",
+check("Home in EMPTY: homes, with the plain HOMING_ARM_ANGLE",
       active() == "Home" and ARM.target == constants.HOMING_ARM_ANGLE)
 homing_done(); settle()
 check("...and stays EMPTY, in its pose", SM.state == EMPTY and at(EMPTY))
 
-with patched(HOMING_CURRENT_A=0.81, HOMING_TIMEOUT_MS=2000):
+with patched(HOMING_CURRENT_A=0.9, HOMING_TIMEOUT_MS=2000):
     press("home_elevator")
     t_down = SM.active._down_since                # when it started down
     until(lambda: EL.fault is not None, 300)
-    check("a homing that never sees its spike (stall %.2f A < HOMING_CURRENT_A 0.81): "
-          "faulted after HOMING_TIMEOUT_MS (%d ms): %s" % (Plant.STALL_A, CLOCK() - t_down, EL.fault),
+    check("a homing that never sees its spike (HOMING_CURRENT_A 0.9, past what the shunt reads): "
+          "faulted after HOMING_TIMEOUT_MS (%d ms): %s" % (CLOCK() - t_down, EL.fault),
           EL.fault is not None and "homing timed out" in EL.fault
           and CLOCK() - t_down == 2000 + TICK and pulses() == expect(0))
 press("home_elevator"); homing_done(); settle()
-check("...D-pad up with sane settings: homed", EL.homed and EL.fault is None and at(EMPTY))
+check("...Home with sane settings: homed", EL.homed and EL.fault is None and at(EMPTY))
 
 tick(enabled=False, n=3)
 CHIP.dead = True
@@ -957,7 +1174,7 @@ check("enabled with no current sensor: homing will not drive blind (%s)" % EL.fa
 CHIP.dead = False
 tick(n=30)
 press("home_elevator"); homing_done(); settle()
-check("...the sensor back, D-pad up: homed", EL.homed and EL.fault is None and at(EMPTY))
+check("...the sensor back, Home: homed", EL.homed and EL.fault is None and at(EMPTY))
 
 tm = {}
 for provider in robot.telemetry.providers: tm.update(provider())
@@ -968,6 +1185,35 @@ missing = sorted(set(want) - set(tm))
 check("telemetry carries the scoring end for the dashboard%s" % (" - MISSING %s" % missing if missing else ""),
       not missing)
 
+# ================================================ the shipped tuning
+print("\n== the shipped tuning, played through the simulator ==")
+# The human's real numbers - constants.py and routines.py as committed - on
+# the same simulated robot. The simulator's speeds are invented, so this is
+# not a timing check; it catches a pose or routine that cannot complete
+# (an unreachable target, a step that faults, a routine that never ends).
+for k, v in SHIPPED_CONSTANTS.items(): setattr(constants, k, v)
+for k, v in SHIPPED_ROUTINES.items(): setattr(routines, k, v)
+PLANT.top = constants.ELEVATOR_MAX_COUNTS + 2.0
+PLANT.jam = None
+press("reset_state"); press("home_elevator"); homing_done(); settle()
+check("shipped: homes and rests in EMPTY's pose %r" % (routines.POSES[EMPTY],),
+      EL.homed and EL.fault is None and SM.state == EMPTY and at(EMPTY))
+LEVEL_ACTION = {L1: "elevator_l1", L2: "elevator_l2", L3: "elevator_l3", L4: "elevator_l4"}
+for level in (L1, L2, L3, L4):
+    got = get_coral()
+    press(LEVEL_ACTION[level]); settle()
+    reached = SM.state == level and at(level)
+    press("score")
+    scoring = active() == "score " + level
+    until(lambda: SM.state == EMPTY, 1500)
+    homing_done(); settle()
+    check("shipped: coral handed off%s, %s reached%s, scored%s, re-homed to EMPTY%s" % (
+              "" if got else " (FAILED)", level, "" if reached else " (FAILED)",
+              "" if scoring else " (FAILED)",
+              "" if EL.fault is None else " - FAULT: %s" % EL.fault),
+          got and reached and scoring and SM.state == EMPTY and EL.homed
+          and EL.fault is None and at(EMPTY))
+
 # ===================================================== the PC's bindings
 print("\n== driver station bindings ==")
 sys.path.insert(0, os.path.join(ROOT, "pc"))
@@ -977,16 +1223,21 @@ class Snap:
 # Which physical button does what is the driver's choice (bindings.json).
 ACTIONS = json.load(open(os.path.join(ROOT, "pc/input/bindings.json")))["actions"]
 BUTTON_FOR = dict((action, button) for button, action in ACTIONS.items())
-SCORING = ("elevator_l1", "elevator_l2", "elevator_l3", "elevator_l4", "score", "home_elevator")
-for action in SCORING + ("toggle_field_oriented",):
+SCORING = ("elevator_l1", "elevator_l2", "elevator_l3", "elevator_l4", "score", "home_elevator",
+           "force_coral_in_gripper")
+for action in SCORING + ("reset_state", "reverse_gripper", "toggle_field_oriented"):
     button = BUTTON_FOR.get(action)
     b = Bindings(os.path.join(ROOT, "pc/input/bindings.json"))
     held, pressed, _ = b.actions_from(Snap({button: True}) if button else Snap({}))
     check("%s -> %s" % (button, action), button is not None and pressed == [action])
 check("the Pico binds every scoring-end action as a PRESS",
       all(rc._bindings[a][0] == "pressed" for a in SCORING))
-check("...and only D-pad up (home_elevator) also works while disabled",
-      [a for a in SCORING if rc._bindings[a][1].runsWhenDisabled()] == ["home_elevator"])
+check("...and only home and force-CORAL_IN_GRIPPER also work while disabled",
+      [a for a in SCORING if rc._bindings[a][1].runsWhenDisabled()]
+      == ["home_elevator", "force_coral_in_gripper"])
+check("R1 (reverse_gripper) is a HELD binding that does nothing while disabled",
+      rc._bindings["reverse_gripper"][0] == "held"
+      and not rc._bindings["reverse_gripper"][1].runsWhenDisabled())
 
 print("\n" + "=" * 54)
 print("FAILURES: %d" % len(fails))

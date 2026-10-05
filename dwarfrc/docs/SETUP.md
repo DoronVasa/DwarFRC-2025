@@ -262,10 +262,10 @@ exercises one layer.
 | 1 | Launch `app.py` with the Pico powered | Discovery shows a green "beacon Nms ago"; Pico address populates |
 | 2 | Watch the Connection panel | Telemetry "receiving"; last packet under ~150ms |
 | 3 | Watch the Log panel | Pico's boot lines appear, including `MCP23017 online at 0x20` and `MAG3110 online`. No WARN about pins or PWM slices |
-| 4 | Watch the State grid, and the robot | `enabled` FALSE, `failsafe` FALSE, `link_ok` TRUE, `loop_hz` ≈ 50. The RSL **and the Pico's onboard LED** are both solid |
+| 4 | Watch the State panel, and the robot | `enabled` FALSE, `failsafe` FALSE, `link_ok` TRUE, `loop_hz` ≈ 50. The RSL **and the Pico's onboard LED** are both solid |
 | 5 | Check the plots | Loop rate scrolls steadily near 50Hz. Battery is empty — the INA226 has no code yet, this is correct |
 | 6 | Click DISABLED to enable | Button turns green; `enabled` goes TRUE in telemetry within ~100ms. The RSL and onboard LED go dark at once, then blink together |
-| 7 | Move the left stick — **robot on blocks** | `drive` values in the State grid track the stick, `wheel_duty` follows, the wheels turn. `mcp_ok` stays TRUE |
+| 7 | Move the left stick — **robot on blocks** | `drive` values in the State panel (Drive tab) track the stick, `wheel_duty` follows, the wheels turn. `mcp_ok` stays TRUE |
 | 8 | Press **Triangle** | Log shows `drive frame -> robot-oriented`; press again to switch back |
 | 9 | Press **Space** | Instantly DISABLED; `drive` snaps to zero |
 | 10 | Enable, then unplug the controller | Auto-DISABLES, reason shown under the button |
@@ -439,14 +439,14 @@ Enabled, still on blocks:
 | Feed a coral while holding L2 | When it reaches the cradle: both reverse for `PICKUP_REVERSE_MS`, then stop. `robot_state` → HANDOFF. The log says `state EMPTY -> HANDOFF` |
 | Keep holding L2 | Nothing. L2 is ignored in any state but EMPTY |
 | Hold L1 | Both reverse at the unjam speeds, in any state, for as long as you hold it |
-| Press D-pad down | `robot_state` → EMPTY. Works at any time, enabled or not |
+| Press D-pad left (force EMPTY) | `robot_state` → EMPTY. Works at any time, enabled or not |
 | Release L2, press it again | Intaking again |
 
 With step 2 on the board, a flagged coral is handed to the gripper
 automatically `HANDOFF_DELAY_MS` later - but only once the elevator has
 homed. Until its bring-up (§6d) is done, expect the log to say
 `handoff waiting: the elevator is ...` and the robot to wait in HANDOFF
-until **D-pad down**.
+until **D-pad left** (force EMPTY).
 
 ### 4. The RSL
 
@@ -586,18 +586,21 @@ Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
 | R2 while it is still climbing | Nothing; the log says `score ignored: still moving` |
 | R2 at the pose | The L4 scoring routine, then EMPTY, then it homes again |
 | X / O / Square / Triangle at a level | That level; the same level's button again returns to CORAL_IN_GRIPPER |
-| D-pad up | Homes, from any state; holding a coral, it ends in CORAL_IN_GRIPPER |
-| D-pad down | EMPTY at once, from any state |
-| Block the carriage mid-move (a stick, not fingers) | After `SAFETY_CURRENT_MS` it stops and `elevator_fault` turns red. Nothing on the scoring end moves - not even after re-enabling - until D-pad up |
+| D-pad down | Homes, from any state; holding a coral, it ends in CORAL_IN_GRIPPER |
+| D-pad left | EMPTY at once, from any state (force EMPTY) |
+| D-pad up | CORAL_IN_GRIPPER at once, from any state (force CORAL_IN_GRIPPER) - also while disabled, for a coral loaded by hand |
+| Hold R1 | The gripper runs out at `GRIPPER_EJECT_SPEED`, whatever the state; nothing else moves or changes |
+| Darken the cradle while holding a coral | Nothing - the cradle is ignored in CORAL_IN_GRIPPER and L1-L4 |
+| Block the carriage mid-move (a stick, not fingers) | After `SAFETY_CURRENT_MS` it stops and `elevator_fault` turns red. Nothing on the scoring end moves - not even after re-enabling - until home (D-pad down) |
 
 ---
 
 ## 7. Troubleshooting
 
 **L2 does nothing.**
-Check `robot_state` in the State grid. Intake only runs in EMPTY: one coral
+Check `robot_state` in the State panel. Intake only runs in EMPTY: one coral
 at a time. If a coral fell out or a detection was false, press **D-pad
-down**, then release and press L2 again. If `robot_state` is EMPTY and
+left** (force EMPTY), then release and press L2 again. If `robot_state` is EMPTY and
 `intake_mode` stays `stopped`, check `mcp_ok` - the mechanism motors'
 direction pins are on the expander too.
 
@@ -608,7 +611,7 @@ homed elevator with no fault, and nothing else running; every refusal is
 logged with its reason.
 
 **`elevator_fault` is red.**
-It says why. Only **D-pad up** clears it (it re-homes straight after);
+It says why. Only **home (D-pad down)** clears it (it re-homes straight after);
 re-enabling does not. `current spike` - something jammed, or
 `SAFETY_CURRENT_A` / `_MS` sit below what a normal move draws (§6d step 7).
 `current sensor lost` / `cannot home` - the INA226 stopped answering:

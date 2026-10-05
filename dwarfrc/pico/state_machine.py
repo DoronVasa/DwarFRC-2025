@@ -7,8 +7,14 @@ The robot's state machine: where the coral is, and where the scoring end
     L1-L4 --another level's button--> that level
     L1-L4 --its own button again--> CORAL_IN_GRIPPER
     L1-L4 --score (R2), once at the pose--> scoring routine --> EMPTY --> home
-    any state --D-pad down--> EMPTY
-    any state --D-pad up--> home, then (see "Homing")
+    any state --D-pad left--> EMPTY                 (force)
+    any state --D-pad up--> CORAL_IN_GRIPPER        (force)
+    any state --D-pad down--> home, then (see "Homing")
+
+Buttons are as bound in pc/input/bindings.json (2026-10); the actions are
+reset_state, force_coral_in_gripper and home_elevator. The cradle is
+ignored while a coral is in the gripper (CORAL_IN_GRIPPER, L1-L4): the arm
+and gripper moving over it shade it.
 
 Seven states, decided with the human (2026-10): their six plus HANDOFF,
 which means "a coral is in the cradle and the handoff is pending or
@@ -28,7 +34,8 @@ actually reached.
 ## Homing
 
 The elevator re-homes on every enable, after every scoring routine, and on
-D-pad up (in any state). Afterwards: a robot holding a coral (CORAL_IN_
+the home button (in any state). A routine can also home it as one of its
+steps (Step(elevator=HOME), commands/routine.py). Afterwards: a robot holding a coral (CORAL_IN_
 GRIPPER, L1-L4) goes to CORAL_IN_GRIPPER; HANDOFF restarts the handoff;
 EMPTY stays EMPTY. Each lands in its pose.
 
@@ -37,7 +44,7 @@ EMPTY stays EMPTY. Each lands in its pose.
 A current spike, a lost current sensor, a homing that never finds the
 bottom or a move that times out stops the elevator and latches a fault
 (subsystems/elevator.py). While it is latched nothing on the scoring end
-moves and re-enabling does NOT re-home - only D-pad up clears it.
+moves and re-enabling does NOT re-home - only the home button clears it.
 """
 
 import constants
@@ -119,15 +126,20 @@ class RobotStateMachine:
             return
         if self.elevator.fault is not None:
             self._log("WARN", "enabled with the elevator faulted (%s) - "
-                              "press D-pad up to re-home" % self.elevator.fault)
+                              "press home to re-home" % self.elevator.fault)
             return
         self._home("enabled")
 
     # -------------------------------------------------------------- events
     def coral_detected(self, now=None):
         """The cradle flagged a coral. Only called while enabled."""
-        # Always, whatever the state: if two coral came in together, the
-        # first stays in the cradle and the second goes back out.
+        if self.state in HOLDING:
+            # The coral is in the gripper, and the arm and gripper moving
+            # over the cradle shade it: a dip now is not a coral.
+            self._log("INFO", "cradle flag ignored in %s" % self.state)
+            return
+        # In EMPTY and HANDOFF: if two coral came in together, the first
+        # stays in the cradle and the second goes back out.
         self.scheduler.schedule(self.pickup_reverse)
         if self.state != EMPTY:
             self._log("WARN", "cradle flagged a coral while %s - a second "
@@ -176,7 +188,7 @@ class RobotStateMachine:
                                  on_done=self._score_done))
 
     def request_home(self):
-        """D-pad up, in any state: clear an elevator fault and re-home.
+        """The home button, in any state: clear an elevator fault and re-home.
         Pressed while disabled it clears the fault, and homing runs on
         enable (it always does)."""
         if self.elevator is None:
@@ -184,23 +196,42 @@ class RobotStateMachine:
         self.handoff_at = None
         self.elevator.clear_fault()
         if self.enabled:
-            self._home("D-pad up")
+            self._home("home button")
         else:
-            self._log("INFO", "D-pad up while disabled: the elevator "
+            self._log("INFO", "home pressed while disabled: the elevator "
                               "re-homes on enable")
 
     def reset(self):
-        """D-pad down: back to EMPTY from any state, at any time, enabled
-        or not. Cancels what this machine started - except homing, which
-        is the elevator finding itself and lands in EMPTY's pose anyway."""
+        """Force EMPTY (D-pad left): from any state, at any time, enabled or
+        not - for a coral that fell out, a false detection, or any state the
+        software got wrong."""
+        self._force(EMPTY)
+
+    def force_coral_in_gripper(self):
+        """Force CORAL_IN_GRIPPER (D-pad up): a coral IS in the gripper,
+        whatever the state machine thought - a missed handoff that grabbed
+        it anyway, or a coral loaded by hand (press it while disabled and
+        the enable's homing uses the with-coral arm angle)."""
+        self._force(CORAL_IN_GRIPPER)
+
+    def _force(self, state):
+        """Cancel what this machine started - except homing, which is the
+        elevator finding itself and lands in the new state's pose anyway -
+        and go to `state` and its pose. If that left the elevator un-homed
+        (a routine's HOME step cut short), it homes first instead."""
         self.scheduler.cancel(self.pickup_reverse)
         self.handoff_at = None
         homing = self.active is not None and self.active.name == "Home"
         if self.active is not None and not homing:
             command, self.active = self.active, None
             self.scheduler.cancel(command)
-        self._go(EMPTY, "reset by the operator")
-        if not homing:
+        self._go(state, "set by the operator")
+        if homing:
+            return
+        if (self.enabled and self.elevator is not None
+                and not self.elevator.homed and self.elevator.fault is None):
+            self._home("not homed")
+        else:
             self._move_to_pose()
 
     # ------------------------------------------------------------ internals
@@ -217,7 +248,7 @@ class RobotStateMachine:
             return                    # homing restarts it when it finishes
         if not self.elevator.can_move():
             self._log("WARN", "handoff waiting: the elevator is %s - "
-                              "D-pad up re-homes" % (
+                              "press home to re-home" % (
                                   "faulted" if self.elevator.fault else "not homed"))
             return
         self._run(RoutineCommand(routines.HANDOFF, self.elevator, self.arm,

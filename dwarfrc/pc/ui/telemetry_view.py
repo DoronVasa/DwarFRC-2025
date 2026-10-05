@@ -1,5 +1,5 @@
 """
-Live telemetry.
+Live telemetry plots. The state values are in ui/state_view.py.
 
 pyqtgraph rather than matplotlib: these are scrolling plots updated at
 10Hz for hours, and matplotlib's per-frame redraw cost shows up as UI
@@ -13,10 +13,7 @@ one that forgets what happened ten minutes ago.
 from collections import deque
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QGridLayout, QGroupBox, QLabel, QVBoxLayout, QWidget
-)
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 HISTORY = 600          # 60s at 10Hz
 
@@ -85,42 +82,14 @@ class TelemetryView(QWidget):
         plots.addWidget(self.plot_cradle)
         plots.addWidget(self.plot_elevator)
 
-        self.indicators = {}
-        grid_box = QGroupBox("State")
-        self.grid = QGridLayout(grid_box)
-        for i, key in enumerate((
-            "enabled", "failsafe", "link_ok", "wifi", "wifi_rssi",
-            "robot_state", "routine", "at_pose", "intake_mode",
-            "elevator_homed", "elevator_fault", "elevator_pos",
-            "elevator_target", "elevator_current", "ina_ok", "ina_clipped",
-            "arm_angle", "gripper_duty",
-            "cradle_flag", "cradle_drop", "cradle_dark", "cradle_count",
-            "field_oriented", "field_frame_active",
-            "field_forward_deg", "heading_rel_deg",
-            "mag_ok", "mag_field", "mcp_ok", "mcp_errors",
-            "speed_match", "wheel_duty",
-            "ctl_seq", "ctl_age_ms", "loop_overruns", "free_mem",
-            "wdt_trips", "commands_running", "drive", "rx",
-            "actions_held",
-        )):
-            label = QLabel(key)
-            label.setStyleSheet("color:#999;")
-            value = QLabel("-")
-            value.setTextFormat(Qt.TextFormat.RichText)
-            value.setWordWrap(True)
-            self.grid.addWidget(label, i // 2, (i % 2) * 2)
-            self.grid.addWidget(value, i // 2, (i % 2) * 2 + 1)
-            self.indicators[key] = value
-
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(plots, 3)
-        layout.addWidget(grid_box, 1)
+        layout.addLayout(plots)
 
     def _make_plot(self, title):
         plot = pg.PlotWidget(title=title)
         plot.showGrid(x=True, y=True, alpha=0.2)
-        plot.setMinimumHeight(110)
+        plot.setMinimumHeight(90)
         plot.setMouseEnabled(x=False, y=False)
         return plot
 
@@ -141,40 +110,3 @@ class TelemetryView(QWidget):
             self._pos_t.append(t_s)
             self._pos_v.append(float(msg["elevator_pos"]))
             self._pos_curve.setData(list(self._pos_t), list(self._pos_v))
-
-        merged = dict(msg)
-        merged.update(msg.get("state", {}))
-        for key, widget in self.indicators.items():
-            if key not in merged:
-                continue
-            widget.setText(self._render(key, merged[key]))
-
-    @staticmethod
-    def _render(key, value):
-        if isinstance(value, bool):
-            colour = "#7fc36b" if value else "#c25b5b"
-            if key in ("failsafe", "cradle_dark", "ina_clipped"):
-                colour = "#c25b5b" if value else "#7fc36b"
-            if key == "cradle_flag":
-                # A coral, not a fault: amber while one is in the cradle.
-                colour = "#e0a33e" if value else "#7a9ac2"
-            if key == "speed_match":
-                # Not a fault either way - it is a configuration state.
-                colour = "#e0a33e" if value else "#7a9ac2"
-            return '<b style="color:%s;">%s</b>' % (colour, str(value).upper())
-        if isinstance(value, dict):
-            if not value:
-                return '<span style="color:#666;">-</span>'
-            return ", ".join("%s=%s" % (k, v) for k, v in value.items())
-        if isinstance(value, list):
-            return ", ".join(str(v) for v in value) if value else \
-                '<span style="color:#666;">-</span>'
-        if key == "elevator_fault":
-            # None is the good case here, and a fault must be impossible
-            # to miss: it waits for D-pad up.
-            if value is None:
-                return '<b style="color:#7fc36b;">NONE</b>'
-            return '<b style="color:#c25b5b;">%s - D-pad up</b>' % value
-        if value is None:
-            return '<span style="color:#666;">n/a</span>'
-        return str(value)

@@ -282,7 +282,7 @@ check("reset: back to EMPTY and the reverse cancelled",
       sm.state == EMPTY and not sched.is_scheduled(sm.pickup_reverse))
 
 # ================================================== the whole robot, live
-print("\n== the whole robot: L2, L1, D-pad down, cradle, failsafe ==")
+print("\n== the whole robot: L2, L1, D-pad left, cradle, failsafe ==")
 import robot_container
 robot_container.I2C = lambda *a, **k: FakeMCPBus()
 import main
@@ -319,7 +319,7 @@ INTAKE = (constants.INTAKE_SPEED, constants.STRAIGHTINATOR_SPEED)
 REVERSE = (-constants.PICKUP_REVERSE_INTAKE_SPEED, -constants.PICKUP_REVERSE_STRAIGHTINATOR_SPEED)
 UNJAM = (-constants.UNJAM_INTAKE_SPEED, -constants.UNJAM_STRAIGHTINATOR_SPEED)
 STOP = (0.0, 0.0)
-L2, L1, DOWN = "intake_coral", "unjam_coral", "reset_state"
+L2, L1, RESET = "intake_coral", "unjam_coral", "reset_state"
 
 def until(cond, limit=200, **kw):
     for i in range(limit):
@@ -387,9 +387,9 @@ tick(held=()); tick(held={L2}, n=5)
 check("a fresh L2 press while in HANDOFF is ignored (one coral at a time)",
       duties() == STOP and rc.state_machine.state == HANDOFF)
 
-# --- D-pad down ---
-tick(held={L2, DOWN}); tick(held={L2})
-check("D-pad down: back to EMPTY", rc.state_machine.state == EMPTY)
+# --- D-pad left ---
+tick(held={L2, RESET}); tick(held={L2})
+check("D-pad left: back to EMPTY", rc.state_machine.state == EMPTY)
 check("...L2 held across the reset does not start on its own", duties() == STOP)
 tick(held=(), light=30000, n=30); tick(held={L2})
 check("...press L2 again: intaking", duties() == INTAKE)
@@ -405,12 +405,12 @@ tick(held={L2}, n=60)
 check("...and gets nothing after it either (not EMPTY)", duties() == STOP)
 tick(held=())
 
-# --- D-pad down mid-reverse ---
+# --- D-pad left mid-reverse ---
 settle()
 until(lambda: rc.state_machine.state == HANDOFF, light=5000)
 tick(n=5)
-tick(held={DOWN})
-check("D-pad down mid-reverse: reverse cancelled at once, EMPTY",
+tick(held={RESET})
+check("D-pad left mid-reverse: reverse cancelled at once, EMPTY",
       duties() == STOP and rc.state_machine.state == EMPTY)
 tick(held=())
 
@@ -458,8 +458,8 @@ until(lambda: rc.state_machine.state == HANDOFF, light=5000)
 tick(enabled=False)
 check("disable mid-reverse: motors stop at once", duties() == STOP)
 check("...but the state survives: the coral did not go anywhere", rc.state_machine.state == HANDOFF)
-tick(enabled=False, held={DOWN}); tick(enabled=False)
-check("D-pad down works while DISABLED", rc.state_machine.state == EMPTY)
+tick(enabled=False, held={RESET}); tick(enabled=False)
+check("D-pad left works while DISABLED", rc.state_machine.state == EMPTY)
 
 with patched(PICKUP_REVERSE_MS=500):
     settle()
@@ -486,15 +486,15 @@ class Snap:
 import json
 ACTIONS = json.load(open(os.path.join(ROOT, "pc/input/bindings.json")))["actions"]
 BUTTON_FOR = dict((action, button) for button, action in ACTIONS.items())
-for action in (L2, L1, DOWN):
+for action in (L2, L1, RESET):
     button = BUTTON_FOR.get(action)
     b = Bindings(os.path.join(ROOT, "pc/input/bindings.json"))
     held, pressed, _ = b.actions_from(Snap({button: True}) if button else Snap({}))
     check("%s -> %s" % (button, action), held == [action] and pressed == [action])
-check("the Pico binds all three", all(a in rc._bindings for a in (L2, L1, DOWN)))
-check("L2 and L1 are HELD bindings, D-pad down a PRESS",
+check("the Pico binds all three", all(a in rc._bindings for a in (L2, L1, RESET)))
+check("L2 and L1 are HELD bindings, D-pad left a PRESS",
       rc._bindings[L2][0] == "held" and rc._bindings[L1][0] == "held"
-      and rc._bindings[DOWN][0] == "pressed")
+      and rc._bindings[RESET][0] == "pressed")
 
 print("\n" + "=" * 54)
 print("FAILURES: %d" % len(fails))

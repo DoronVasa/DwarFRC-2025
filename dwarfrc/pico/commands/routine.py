@@ -12,7 +12,10 @@ pico/routines.py; this file is the machinery that plays them.
 Fields (all optional - leave one out and that part keeps doing what it
 was doing):
 
-    elevator        target, encoder counts from home
+    elevator        target, encoder counts from home - or HOME: run the
+                    homing sequence as this step's elevator move (down to
+                    the current spike, re-zero the encoder). It arrives when
+                    homing is done; elevator_speed is ignored (HOMING_SPEED)
     elevator_speed  0..1, cap on the elevator's speed for this move
     arm             target angle, degrees
     arm_speed       0..1, fraction of ARM_MAX_DEG_PER_S
@@ -22,7 +25,8 @@ was doing):
     time_ms         the step lasts at least this long (a pause, or "spin the
                     gripper for 600 ms")
     timeout_ms      give up after this long; default ELEVATOR_MOVE_TIMEOUT_MS
-                    plus time_ms. A step that times out faults the elevator.
+                    (HOMING_TIMEOUT_MS for a HOME step) plus time_ms. A step
+                    that times out faults the elevator.
 
 ## Why a table of steps, not a tree of commands
 
@@ -49,6 +53,9 @@ Command that composes with them.
 import constants
 from clock import now_ms
 from command_based.command import Command
+
+# Step(elevator=HOME): home the elevator as part of a routine.
+HOME = "home"
 
 
 class Pose:
@@ -111,6 +118,7 @@ class RoutineCommand(Command):
         self.index = 0
         self.result = None
         self._step_start = 0
+        self._homing = False          # this step's HOME is still running
 
     # ----------------------------------------------------------- lifecycle
     def initialize(self):
@@ -125,7 +133,13 @@ class RoutineCommand(Command):
             return
         step = self.routine.steps[self.index]
         self._step_start = now
-        if step.elevator is not None:
+        self._homing = False
+        if step.elevator == HOME:
+            if not self.elevator.start_homing():
+                self.result = "fault"     # no current sensor: tripped
+                return
+            self._homing = True
+        elif step.elevator is not None:
             if not self.elevator.go_to(step.elevator, step.elevator_speed):
                 self.result = "fault"     # not homed, or faulted
                 return
@@ -147,11 +161,19 @@ class RoutineCommand(Command):
             self.result = "fault"
             return
         now = now_ms()
-        self.elevator.control()
+        if self._homing:
+            if self.elevator.contact:
+                self.elevator.finish_homing()     # count 0 here; now holding
+                self._homing = False
+            else:
+                self.elevator.drive_homing()
+        else:
+            self.elevator.control()
         self.arm.control(now)
 
         step = self.routine.steps[self.index]
-        arrived = ((step.elevator is None or self.elevator.at_target())
+        arrived = ((step.elevator is None
+                    or (not self._homing and self.elevator.at_target()))
                    and (step.arm is None or self.arm.at_target(now))
                    and now - self._step_start >= step.time_ms)
         if arrived:
@@ -159,7 +181,9 @@ class RoutineCommand(Command):
             return
         timeout = step.timeout_ms
         if timeout is None:
-            timeout = constants.ELEVATOR_MOVE_TIMEOUT_MS + step.time_ms
+            timeout = step.time_ms + (constants.HOMING_TIMEOUT_MS
+                                      if step.elevator == HOME
+                                      else constants.ELEVATOR_MOVE_TIMEOUT_MS)
         if now - self._step_start > timeout:
             self.elevator.trip("%s step %d of %d timed out" % (
                 self.routine.name, self.index + 1, len(self.routine.steps)))
@@ -169,6 +193,8 @@ class RoutineCommand(Command):
         return self.result is not None
 
     def end(self, interrupted):
+        if self.elevator.mode == "homing":
+            self.elevator.stop()          # a HOME step cut short: not homed
         if self.result != "done":
             # Faulted or cut short: nothing it started keeps spinning.
             self.gripper.stop()
@@ -191,7 +217,10 @@ LEVELS = ("L1", "L2", "L3", "L4")
 
 
 def _in(value, lo, hi):
-    return lo <= value <= hi
+    try:
+        return lo <= value <= hi
+    except TypeError:                 # not a number at all
+        return False
 
 
 def check_routines(poses, handoff, score):
@@ -222,7 +251,8 @@ def check_routines(poses, handoff, score):
             problems.append("%s has no steps" % routine.name)
         for i, step in enumerate(routine.steps):
             where = "%s step %d" % (routine.name, i + 1)
-            if step.elevator is not None and not _in(step.elevator, 0, top):
+            if (step.elevator is not None and step.elevator != HOME
+                    and not _in(step.elevator, 0, top)):
                 problems.append("%s: elevator %r outside 0..%d"
                                 % (where, step.elevator, top))
             if step.arm is not None and not _in(step.arm, lo, hi):

@@ -18,7 +18,11 @@ from commands.coral_commands import (
     ResetStateCommand,
     UnjamCommand,
 )
-from commands.elevator_commands import HoldCommand, RequestCommand
+from commands.elevator_commands import (
+    HoldCommand,
+    RequestCommand,
+    ReverseGripperCommand,
+)
 from commands.drive_command import (
     CalibrateHeadingCommand,
     DriveCommand,
@@ -172,11 +176,19 @@ class RobotContainer:
             self.bind_pressed(action, RequestCommand(action, sm.request_level,
                                                      level))
         self.bind_pressed("score", RequestCommand("score", sm.request_score))
-        # D-pad up also works while disabled: it clears an elevator fault,
-        # and homing then runs on enable.
+        # Homing also works while disabled: it clears an elevator fault, and
+        # homing then runs on enable. Forcing a state does too - like
+        # reset_state, it moves nothing until the robot is enabled.
         self.bind_pressed("home_elevator",
                           RequestCommand("home_elevator", sm.request_home,
                                          when_disabled=True))
+        self.bind_pressed("force_coral_in_gripper",
+                          RequestCommand("force_coral_in_gripper",
+                                         sm.force_coral_in_gripper,
+                                         when_disabled=True))
+        # Held: the gripper runs out in any state, overriding only the
+        # gripper (commands/elevator_commands.py).
+        self.bind_held("reverse_gripper", ReverseGripperCommand(self.gripper))
 
     # ------------------------------------------------------------ binding api
     def bind_held(self, action, command):

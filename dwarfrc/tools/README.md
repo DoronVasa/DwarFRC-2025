@@ -26,7 +26,7 @@ fails if a single pin disagrees.
 
 `test_coral.py` builds the real `main.Robot` on a fake I2C bus and drives
 it tick by tick with control frames and a hand-moved clock, the way the PC
-would - so L1/L2/D-pad down, the cradle, the failsafe and the RSL are all
+would - so L1/L2/force EMPTY, the cradle, the failsafe and the RSL are all
 exercised through the production control loop, not a re-implementation of
 it. Test doubles shared by the suites live in `fakes.py`.
 
@@ -37,6 +37,10 @@ puts stall current through a fake INA226 chip (`fakes.FakeINA226` on a
 `FakeBus`) when a servo pushes against something - so homing, the safety
 latch and every routine run end to end through the real drivers. Tests
 that change a tuning value do it with `patched(...)` and put it back.
+Its behaviour tests run on a fixed **test profile** (the spec's starting
+values), so tuning `constants.py` or `routines.py` never breaks them;
+the shipped values are checked separately - valid at the top, and played
+through the simulator (handoff, every level, scoring) at the end.
 
 `test_drive.py` drives the motors through a fake MCP23017 on a fake I2C
 bus (`FakeMCPBus`), including a bus that dies mid-drive. That is where the

@@ -22,7 +22,7 @@ Outside homing, current at or above SAFETY_CURRENT_A for SAFETY_CURRENT_MS
 means something is jammed or over-travelled. trip() stops the servos,
 forgets home, and latches `fault`. Nothing clears it automatically - not a
 re-enable, not a timeout. Only clear_fault() does, and the only caller is
-D-pad up, which re-homes straight after. The same latch catches a lost
+the home button, which re-homes straight after. The same latch catches a lost
 current sensor while moving (ARCHITECTURE.md section 14 item 7: losing the
 bus must mean "elevator disabled", never "limits that never trip") and a
 move that takes too long.
@@ -212,14 +212,14 @@ class Elevator(Subsystem):
         """Latch a fault: stop, forget home. Only clear_fault() undoes it.
         The FIRST reason is kept - it is the root cause."""
         if self.fault is None:
-            self._log("ERROR", "elevator stopped: %s - D-pad up re-homes"
+            self._log("ERROR", "elevator stopped: %s - press home to re-home"
                       % reason)
             self.fault = reason
         self.homed = False
         self.stop()
 
     def clear_fault(self):
-        """D-pad up only."""
+        """The home button only."""
         if self.fault is not None:
             self._log("INFO", "elevator fault cleared by the operator")
         self.fault = None

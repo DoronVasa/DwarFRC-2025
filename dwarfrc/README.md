@@ -54,7 +54,7 @@ drive correctly from the driver station. **Phase 3 step 1 works on the
 robot** (2026-10, first round of tuning done): the coral path (intake and
 straightinator held on L2/L1, the cradle detecting coral by a drop in
 ambient light, the automatic reverse), the robot's 7-state state machine
-(D-pad down resets it), and the RSL with the onboard LED as its twin
+(force EMPTY on D-pad left), and the RSL with the onboard LED as its twin
 (`ARCHITECTURE.md` §17). **Phase 3 step 2 is written and host-tested but
 not yet run on the robot:** the elevator (two continuous servos, the
 encoder, current-sensed homing and a safety latch), the arm, the gripper,
@@ -119,7 +119,7 @@ inventing a new one.
   the PC asked for. The onboard LED is its exact twin. People around the
   robot trust that light; it must never blink while the motors are held
   zeroed. `ARCHITECTURE.md` §17.
-- **An elevator fault is cleared only by the operator (D-pad up).** A
+- **An elevator fault is cleared only by the operator (home, D-pad down).** A
   current spike, a lost current sensor, a failed homing or a routine
   timeout stops the scoring end and latches `elevator_fault`. Never clear
   it automatically — not on enable, not on a timer, not when the sensor

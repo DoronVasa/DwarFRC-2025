@@ -227,14 +227,15 @@ items below say what was first built.
       L1-L4. HANDOFF was added to the human's six after discussion: the
       cradle flags a coral once and the gripper has no sensor, so only a
       state can remember an interrupted handoff. Step 1 implements
-      EMPTY -> HANDOFF; **D-pad down** returns to EMPTY from any state,
-      at any time, enabled or not.
+      EMPTY -> HANDOFF; **force EMPTY** (D-pad down then, D-pad left
+      since 2026-10) returns to EMPTY from any state, at any time,
+      enabled or not.
 - [x] **RSL** — solid when disabled, blinking when enabled, driven from
       the failsafe's effective state; the Pico's onboard LED is its exact
       twin.
 - [x] Logical actions in `bindings.json` (L2 `intake_coral`, L1
-      `unjam_coral`, D-pad down `reset_state`) and the driver station's
-      state grid and cradle plot.
+      `unjam_coral`, D-pad down - now left - `reset_state`) and the
+      driver station's state grid and cradle plot.
 
 On the robot, still to do (`docs/SETUP.md` §6c):
 
@@ -265,36 +266,41 @@ Design in `ARCHITECTURE.md` §18; bring-up in `docs/SETUP.md` §6d.
 - [x] **Elevator** subsystem — the bench sketch's closed loop, current-
       sensed homing, and a **safety latch**: a current spike, a lost
       sensor, a failed homing or a routine timeout stops the scoring end
-      until the operator presses D-pad up (`ARCHITECTURE.md` §14 item 7).
+      until the operator presses home (`ARCHITECTURE.md` §14 item 7).
 - [x] **Arm** (ramped, time-based arrival) and **Gripper** roller
       (GRIPPER TB6612 A).
-- [x] **Homing** on every enable, after every score and on D-pad up -
+- [x] **Homing** on every enable, after every score and on the home button -
       down to the current spike, the arm swinging to its homing angle at
       the same time (the human's call: time saved over caution).
 - [x] **Routines as step tables** in `pico/routines.py`: one pose per
       resting state, the handoff, a scoring routine per level.
 - [x] **Every state transition** (`ARCHITECTURE.md` §18 has the table)
       and the controls: X / O / Square / Triangle for L1-L4 (again = back
-      to CORAL_IN_GRIPPER), R2 to score, D-pad up to home, the handoff
+      to CORAL_IN_GRIPPER), R2 to score, a button to home, the handoff
       automatic after `HANDOFF_DELAY_MS`, field-oriented toggle moved to
       R3.
 
 On the robot, still to do (`docs/SETUP.md` §6d):
 
-- [ ] Read the INA226's shunt resistor and set `INA226_SHUNT_OHMS`
-      (0.1 assumed, as on the bench).
-- [ ] Servo stop trim, directions (`ELEVATOR_SERVO_INVERTED`) and the
-      encoder's direction (`ELEVATOR_ENCODER_INVERTED`).
-- [ ] Tune homing (`HOMING_*`) and the latch (`SAFETY_CURRENT_*`) from
-      the current plot; measure the top of travel (`ELEVATOR_MAX_COUNTS`,
-      60 is a placeholder).
-- [ ] Gripper direction (`MECHANISM_INVERTED["gripper"]`).
-- [ ] Tune the poses (L1, L2 and L4 are placeholders), the handoff, and
-      the scoring routines (placeholders: they only spit the coral out).
+- [x] **First robot test and tuning round, 2026-10** - "went
+      surprisingly good". Encoder direction, top of travel (47), homing
+      angles, the latch (0.8 A for 750 ms), every pose, the handoff and
+      the L2-L4 scoring routines tuned on the robot.
+- [ ] Confirm the INA226's shunt resistor value (`INA226_SHUNT_OHMS`, 0.1).
+- [ ] The L1 scoring routine (still the placeholder spit-out).
+- [x] **Changes from the first test (2026-10):** R1 held runs the
+      gripper out in any state (`GRIPPER_EJECT_SPEED`); a "force
+      CORAL_IN_GRIPPER" button; the D-pad rearranged (down = home, up =
+      force CORAL_IN_GRIPPER, left = force EMPTY); the cradle ignored
+      while a coral is in the gripper; `Step(elevator=HOME)` so the
+      handoff re-zeroes the encoder at the bottom; the driver station's
+      state values in tabs that scroll, and Enter disables as well as
+      Space. `ARCHITECTURE.md` §18.
 - [x] Decisions in `ARCHITECTURE.md` §18 "Decided where the spec was
       silent" confirmed by the human (2026-10); homing changed to move
-      the arm and the elevator together. A preloaded coral belongs to the
-      proposed Game Option below.
+      the arm and the elevator together. A preloaded coral: force
+      CORAL_IN_GRIPPER while disabled, for now; anything automatic
+      belongs to the proposed Game Option below.
 
 **Step 3 — Status LEDs.** (The RSL moved to step 1.)
 
@@ -322,7 +328,7 @@ and inversion; the drop detector against a coral, a flicker, a shallow
 dip, a room dimming over a minute, a wiggling coral and a dark room, with
 both knobs proven to come from `constants.py`; the state machine; and the
 whole robot driven through `main.Robot.control_tick` with real control
-frames - L2, L1 and D-pad down in every combination above, the pickup
+frames - L2, L1 and force EMPTY (then on D-pad down) in every combination above, the pickup
 reverse's length and speeds, detection ignored while disabled, the state
 surviving disable, and the RSL going solid the moment the failsafe trips
 while the PC still asks for ENABLED. Eight deliberate mutations of the
@@ -340,10 +346,15 @@ servo pulses move a carriage between hard stops, the carriage turns the
 real decoder's pins, and a stalled servo draws current through the fake
 INA226 the real driver reads. Every transition in `ARCHITECTURE.md` §18
 runs end to end - enable homing, the handoff step by step, levels,
-double-press, retargeting, scoring and the homing after it, D-pad up from
+double-press, retargeting, scoring and the homing after it, home from
 every kind of state, a jam, a lost sensor, over-travel, a homing timeout,
-disables and D-pad down in the middle of routines, a coral flagged during
-homing, a second coral. 36 deliberate mutations of the rules (the latch
+disables and forced states in the middle of routines, a coral flagged during
+homing, a second coral, R1's override, the forced states, a HOME step,
+and finally the human's shipped routines played through the simulator.
+The behaviour tests run on a fixed profile of the spec's starting values,
+so tuning `constants.py` / `routines.py` cannot break them; the shipped
+values are checked to be valid and to complete in the simulator. 47
+deliberate mutations of the rules (the latch
 never tripping or tripping during homing, re-enable re-homing a fault,
 score allowed while moving, the handoff jumping its delay, the decoder
 table, a servo's inversion, ...) each make the suite fail. Re-running

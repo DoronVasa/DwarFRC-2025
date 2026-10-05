@@ -83,7 +83,7 @@ class HoldCommand(Command):
 
     While the elevator is faulted the arm is frozen where it is, not
     allowed to finish a move: after a fault nothing on the scoring end
-    moves until the operator presses D-pad up."""
+    moves until the operator presses the home button."""
 
     def __init__(self, elevator, arm, gripper):
         Command.__init__(self, (elevator, arm, gripper), name="Hold")
@@ -96,6 +96,26 @@ class HoldCommand(Command):
             return
         self.elevator.control()
         self.arm.control()
+
+
+class ReverseGripperCommand(Command):
+    """R1 held: the gripper runs OUT at GRIPPER_EJECT_SPEED in any state -
+    for a coral the state machine does not know is there. It requires
+    nothing, so it never interrupts the routine, homing or Hold that owns
+    the scoring end (and is never blocked by one): it overrides only the
+    gripper's output, re-asserted every tick in case a command stopped
+    the gripper meanwhile. Released, the gripper goes back to what that
+    command asked for. The state does not change."""
+
+    def __init__(self, gripper):
+        Command.__init__(self, (), name="ReverseGripper")
+        self.gripper = gripper
+
+    def execute(self):
+        self.gripper.set_override(-max(0.0, min(1.0, constants.GRIPPER_EJECT_SPEED)))
+
+    def end(self, interrupted):
+        self.gripper.set_override(None)
 
 
 class RequestCommand(Command):

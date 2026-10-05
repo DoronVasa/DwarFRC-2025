@@ -1,6 +1,6 @@
 """
 Coral path commands: intake (L2), unjam (L1), the automatic pickup
-reverse, and the state machine reset (D-pad down).
+reverse, and the state machine reset (force EMPTY, D-pad left).
 
 ## Who wins when they collide
 
@@ -18,7 +18,7 @@ lets only one run at a time. The rules, and how they are enforced:
 - **L1 beats L2.** Unjam is not interruptible, so L2 cannot cut it off.
   If L1 is pressed during the pickup reverse it waits for the reverse to
   finish, then takes over - both are pushing coral out anyway.
-- **D-pad down always works.** The reset requires nothing, so nothing can
+- **Force EMPTY always works.** The reset requires nothing, so nothing can
   block it, and it runs while disabled because it moves nothing.
 
 A scoring-end routine whose steps name `intake` or `straightinator` also
@@ -99,7 +99,7 @@ class PickupReverseCommand(Command):
 
 
 class ResetStateCommand(Command):
-    """D-pad down: put the state machine back to EMPTY, whatever it is
+    """Force EMPTY (D-pad left): put the state machine back to EMPTY, whatever it is
     doing. The escape hatch for a coral that fell out, a false detection,
     or any state the software got wrong."""
 

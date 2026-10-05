@@ -381,7 +381,8 @@ ELEVATOR_MOVE_TIMEOUT_MS = 8000  # a routine step slower than this faults (bench
 # at the same time - until the servo current stays at or above
 # HOMING_CURRENT_A for HOMING_CURRENT_MS: the bottom hard stop. That spot
 # becomes count 0.
-# Runs on every enable, after every scoring routine, and on D-pad up.
+# Runs on every enable, after every scoring routine, and on the home
+# button (D-pad down), and as any routine step written Step(elevator=HOME).
 # Starting values from the bench sketch; re-tune on 2S with the current plot.
 HOMING_SPEED = 0.75
 HOMING_ARM_ANGLE = 180            # arm while homing, robot EMPTY
@@ -392,7 +393,7 @@ HOMING_TIMEOUT_MS = 10000        # no spike by then: fault
 
 # --------------------------------------------------------------- safety
 # Any OTHER current spike - outside homing - stops the elevator and latches
-# a fault. Only D-pad up clears it, and that re-homes: never automatic.
+# a fault. Only the home button clears it, and that re-homes: never automatic.
 # Held longer than the homing spike so a start-up surge is not a jam.
 SAFETY_CURRENT_A = 0.8
 SAFETY_CURRENT_MS = 750
@@ -424,6 +425,10 @@ ARM_SETTLE_MS = 150
 # pulls a coral in, - pushes it out. In a coral-holding pose it runs at
 # GRIPPER_HOLD_SPEED (0 = off).
 GRIPPER_HOLD_SPEED = 0.0
+# R1 held: the gripper runs OUT at this speed (0..1) in any state, on top of
+# whatever the scoring end is doing - for a coral the state machine does not
+# know is there. Nothing else changes: not the state, not the elevator.
+GRIPPER_EJECT_SPEED = 1.0
 
 # --------------------------------------------------------------- handoff
 # Cradle flags a coral -> the pickup reverse runs -> HANDOFF_DELAY_MS after
@@ -496,7 +501,7 @@ SPEED_FRACTIONS = (
     "INTAKE_SPEED", "STRAIGHTINATOR_SPEED",
     "PICKUP_REVERSE_INTAKE_SPEED", "PICKUP_REVERSE_STRAIGHTINATOR_SPEED",
     "UNJAM_INTAKE_SPEED", "UNJAM_STRAIGHTINATOR_SPEED",
-    "HOMING_SPEED", "ELEVATOR_MIN_DRIVE",
+    "HOMING_SPEED", "ELEVATOR_MIN_DRIVE", "GRIPPER_EJECT_SPEED",
 )
 
 
