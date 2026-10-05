@@ -324,7 +324,7 @@ UNJAM_STRAIGHTINATOR_SPEED = 1.0
 # Higher reading = brighter (LDR to 3V3, 10k to GND, junction on GP26).
 #
 # The two knobs that define the "spike":
-CRADLE_DROP_FRACTION = 0.7       # how far below ambient: 0.5 = half as bright
+CRADLE_DROP_FRACTION = 0.55       # how far below ambient: 0.5 = half as bright
 CRADLE_DROP_MS = 100             # ...and for how long, continuously
 #
 # Tuning for the baseline itself - leave these alone unless the plot says
@@ -366,8 +366,8 @@ ELEVATOR_SERVO_RANGE_US = 500
 # Position is in encoder counts from home (0 = bottom). The decoder counts
 # every valid quadrature transition exactly as the bench sketch did, so
 # bench numbers carry over. Counts must RISE as the elevator rises.
-ELEVATOR_ENCODER_INVERTED = False
-ELEVATOR_MAX_COUNTS = 60         # top of travel; targets clamp here. MEASURE IT.
+ELEVATOR_ENCODER_INVERTED = True
+ELEVATOR_MAX_COUNTS = 47         # top of travel; targets clamp here. MEASURE IT.
 
 # Closed loop, from the bench sketch: within TOLERANCE is "arrived", speed
 # ramps down over PROP_BAND, and never drops below MIN_DRIVE (stiction).
@@ -384,8 +384,8 @@ ELEVATOR_MOVE_TIMEOUT_MS = 8000  # a routine step slower than this faults (bench
 # Runs on every enable, after every scoring routine, and on D-pad up.
 # Starting values from the bench sketch; re-tune on 2S with the current plot.
 HOMING_SPEED = 0.75
-HOMING_ARM_ANGLE = 30            # arm while homing, robot EMPTY
-HOMING_ARM_ANGLE_WITH_CORAL = 50 # arm while homing, coral possibly held
+HOMING_ARM_ANGLE = 180            # arm while homing, robot EMPTY
+HOMING_ARM_ANGLE_WITH_CORAL = 90 # arm while homing, coral possibly held
 HOMING_CURRENT_A = 0.7
 HOMING_CURRENT_MS = 80
 HOMING_TIMEOUT_MS = 10000        # no spike by then: fault
@@ -394,8 +394,8 @@ HOMING_TIMEOUT_MS = 10000        # no spike by then: fault
 # Any OTHER current spike - outside homing - stops the elevator and latches
 # a fault. Only D-pad up clears it, and that re-homes: never automatic.
 # Held longer than the homing spike so a start-up surge is not a jam.
-SAFETY_CURRENT_A = 0.75
-SAFETY_CURRENT_MS = 200
+SAFETY_CURRENT_A = 0.8
+SAFETY_CURRENT_MS = 750
 
 # --------------------------------------------------------------- INA226
 # Current = shunt voltage / INA226_SHUNT_OHMS, the resistor actually fitted
@@ -644,3 +644,4 @@ def check_pin_claims():
         else:
             seen[spec] = label
     return problems
+

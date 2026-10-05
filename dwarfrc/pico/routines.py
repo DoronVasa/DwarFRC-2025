@@ -26,12 +26,12 @@ from commands.routine import Pose, Routine, Step
 # ----------------------------------------------------------------- poses
 # Values from the human's spec where given; PLACEHOLDER = tune on the robot.
 POSES = {
-    "EMPTY":            Pose(elevator=0,  arm=30),
-    "CORAL_IN_GRIPPER": Pose(elevator=0,  arm=50),
-    "L1":               Pose(elevator=10, arm=80),     # PLACEHOLDER
-    "L2":               Pose(elevator=20, arm=90),     # PLACEHOLDER
-    "L3":               Pose(elevator=34, arm=100),
-    "L4":               Pose(elevator=48, arm=110),    # PLACEHOLDER
+    "EMPTY":            Pose(elevator=7,  arm=180),
+    "CORAL_IN_GRIPPER": Pose(elevator=6,  arm=85),
+    "L1":               Pose(elevator=10, arm=80),     
+    "L2":               Pose(elevator=2, arm=30),     
+    "L3":               Pose(elevator=17, arm=30),
+    "L4":               Pose(elevator=46, arm=30),  
 }
 
 # Speed of a plain pose-to-pose move (0..1).
@@ -43,9 +43,11 @@ POSE_ARM_SPEED = 1.0
 # HANDOFF_DELAY_MS after the cradle flags it; ends in the CORAL_IN_GRIPPER
 # pose. From the human's spec.
 HANDOFF = Routine("handoff", [
-    Step(elevator=10, elevator_speed=1.0, arm=0, arm_speed=1.0, gripper=0.0),
-    Step(elevator=0,  elevator_speed=0.5, arm=0, arm_speed=1.0, gripper=1.0),
-    Step(elevator=5,  elevator_speed=1.0, arm=0, arm_speed=1.0, gripper=0.3),
+    Step(elevator=7, elevator_speed=1.0, arm=180, arm_speed=1.0, gripper=1.0),
+    Step(elevator=2,  elevator_speed=1.0, arm=180, arm_speed=1.0, gripper=1.0),
+    Step(gripper=1.0, time_ms=200),
+    Step(elevator=2, elevator_speed=1.0, arm=180, arm_speed=1.0, gripper=0.5),
+    Step(elevator=6,  elevator_speed=0.8, arm=90, arm_speed=0.6, gripper=0.3),
 ])
 
 # ---------------------------------------------------------------- scoring
@@ -53,8 +55,25 @@ HANDOFF = Routine("handoff", [
 # the elevator re-homes. PLACEHOLDERS: each one only spits the coral out
 # where the robot is standing - tune the real choreography on the robot.
 SCORE = {
-    "L1": Routine("score L1", [Step(gripper=-1.0, time_ms=600)]),
-    "L2": Routine("score L2", [Step(gripper=-1.0, time_ms=600)]),
-    "L3": Routine("score L3", [Step(gripper=-1.0, time_ms=600)]),
-    "L4": Routine("score L4", [Step(gripper=-1.0, time_ms=600)]),
+    "L1": Routine("score L1", [Step(gripper=-1.0, time_ms=1000)]),
+    "L2": Routine("score L2", [
+    Step(elevator=1, elevator_speed=0.5, arm=35, arm_speed=0.6),
+    Step(gripper=-1.0, time_ms=400),
+    Step(arm=90, arm_speed=1.0, time_ms=200),
+    Step(gripper=0.0),
+    ]),
+    "L3": Routine("score L3", [
+    Step(elevator=15, elevator_speed=0.5, arm=35, arm_speed=0.6),
+    Step(gripper=-1.0, time_ms=400),
+    Step(arm=90, arm_speed=1.0, time_ms=200),
+    Step(gripper=0.0),
+    ]),
+    "L4": Routine("score L4", [
+    Step(elevator=44, elevator_speed=0.5, arm=45, arm_speed=0.6),
+    Step(gripper=-1.0, time_ms=400),
+    Step(arm=90, arm_speed=1.0, time_ms=200),
+    Step(gripper=0.0),
+    ]),
+    
 }
+
