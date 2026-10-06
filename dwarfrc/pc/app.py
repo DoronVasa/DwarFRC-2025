@@ -15,6 +15,7 @@ returns to DISABLED on every transition that could have changed the
 world underneath it.
 """
 
+import os
 import sys
 import time
 
@@ -28,10 +29,13 @@ import protocol
 from input.bindings import Bindings
 from input.controller import ControllerReader
 from input.feedback import ControllerFeedback
+from game.controller import GameController
+from game.sounds import Sounds
 from network.discovery import Discovery
 from network.link import Link
 from ui.connection_status import ConnectionStatus
 from ui.enable_toggle import EnableToggle
+from ui.game_panel import GamePanel
 from ui.log_view import LogView
 from ui.state_view import StateView
 from ui.telemetry_view import TelemetryView
@@ -70,6 +74,13 @@ class DriverStation(QMainWindow):
         self.telemetry_view = TelemetryView()
         self.state_view = StateView()
         self.log_view = LogView()
+        # The Game option: a simulated FRC match (game/).
+        self.game = GameController(
+            self.enable_toggle,
+            Sounds(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "Game Sounds"), log=self.log_view.append_local),
+            log=self.log_view.append_local)
+        self.game_panel = GamePanel(self.game, _local_ms)
         self._update_home_hint()
 
         self._build_layout()
@@ -88,6 +99,7 @@ class DriverStation(QMainWindow):
         # log, with a draggable divider between them.
         left = QVBoxLayout()
         left.addWidget(self.enable_toggle)
+        left.addWidget(self.game_panel)
         left.addWidget(self.status)
         left.addWidget(self.state_view, 1)
 
@@ -141,6 +153,7 @@ class DriverStation(QMainWindow):
         self.discovery.picoAddressChanged.connect(self._on_address)
         self.discovery.beaconAgeChanged.connect(self._on_beacon_age)
         self.status.manualIpChanged.connect(self._on_manual_ip)
+        self.enable_toggle.disableRequested.connect(self.game.on_operator_disable)
 
     def _report_startup(self):
         self.log_view.append_local("INFO", "driver station started, DISABLED")
@@ -190,6 +203,7 @@ class DriverStation(QMainWindow):
         self.telemetry_view.apply(msg)
         self.state_view.apply(msg)
         self.feedback.on_telemetry(msg, _local_ms())
+        self.game.on_telemetry(msg)
         self.status.set_rssi(msg.get("state", {}).get("wifi_rssi"))
 
     def _on_log(self, msg):
@@ -222,6 +236,14 @@ class DriverStation(QMainWindow):
             self.bindings.clear_edges()
             vx = vy = omega = 0.0
             held = pressed = released = []
+
+        # The game first: it may enable or disable the robot on this very
+        # tick, and the frame below carries that - with the sticks as they
+        # are held now, so a stick held through the countdown moves the
+        # robot the moment it enables.
+        now = _local_ms()
+        pressed = list(pressed) + self.game.tick(now)
+        self.game_panel.refresh(now)
 
         enabled = self.enable_toggle.is_enabled()
         if not enabled:

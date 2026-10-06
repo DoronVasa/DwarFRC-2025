@@ -656,6 +656,34 @@ Ctrl+R in the driver station reloads them.
 
 ---
 
+## 6f. Running a game
+
+The **Game** box under the enable button runs a simulated FRC match. It
+needs the robot connected and the controller in, and no elevator fault
+(press home first). Put a coral in the **cradle** - the match starts with
+one preloaded there - and press **Start game**:
+
+| Time | What happens |
+|---|---|
+| 0-5 s | GET READY 5..1, the robot disabled and set to HANDOFF; a beep at 1, 2, 3 and 4 s |
+| 5 s | Auto start sound, ENABLED for 15 s of "autonomous" - you drive. It homes, then hands the coral off |
+| 20 s | Auto end sound, DISABLED for 5 s |
+| 25 s | Teleop start sound, ENABLED for 2:15 - it homes again, as on every enable |
+| 0:20 left | Endgame alert; the clock turns amber |
+| 0:00 | Game end sound, DISABLED; **Restart game** |
+
+Hold the stick before the start and the robot moves the moment it
+enables. **Space, Enter, DISABLE or Abort game end the game at once** -
+it is never paused, so it never re-enables by itself afterwards; so do
+losing the link or the controller. While a game runs the enable button
+is locked: only the game enables.
+
+The sounds are the .wav files in `pc/Game Sounds/`; the timings are at
+the top of `pc/game/match.py`. No sound? The log says why (no audio
+device, or a missing file) - the match runs regardless.
+
+---
+
 ## 7. Troubleshooting
 
 **L2 does nothing.**

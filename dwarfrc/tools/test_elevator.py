@@ -623,7 +623,7 @@ class Plant:
 PLANT = Plant(start=12)
 SEQ = [0]; HELD = [set()]
 
-def tick(enabled=True, held=(), light=None, n=1, send=True):
+def tick(enabled=True, held=(), light=None, n=1, send=True, drive=(0, 0, 0), extra=()):
     """One 20ms control tick: the elevator moves, the PC's frame arrives,
     then main's loop runs."""
     for _ in range(n):
@@ -636,8 +636,8 @@ def tick(enabled=True, held=(), light=None, n=1, send=True):
             SEQ[0] += 1
             frame = protocol.validate_control({
                 "type": "control", "seq": SEQ[0], "enabled": enabled,
-                "drive": {"vx": 0, "vy": 0, "omega": 0},
-                "actions_held": sorted(h), "actions_pressed": sorted(h - prev),
+                "drive": {"vx": drive[0], "vy": drive[1], "omega": drive[2]},
+                "actions_held": sorted(h), "actions_pressed": sorted((h - prev) | set(extra)),
                 "actions_released": sorted(prev - h)})
             robot.state.apply(frame, CLOCK(), ("pc", 5801))
             HELD[0] = h
@@ -1228,6 +1228,98 @@ want = ("status_led", "activity", "corals_accepted", "robot_state", "routine", "
 missing = sorted(set(want) - set(tm))
 check("telemetry carries the scoring end for the dashboard%s" % (" - MISSING %s" % missing if missing else ""),
       not missing)
+
+# ==================================== the Game option, end to end
+print("\n-- the driver station's Game option, end to end --")
+# The DS's real GameController (pc/game) runs a whole match against this
+# simulated robot: its enable decides each frame's `enabled`, its presses
+# ride in the frames, and it reads the robot's telemetry - as in the app.
+sys.path.insert(0, os.path.join(ROOT, "pc"))
+from game.controller import GameController, PRELOAD_ACTION
+from game import match as gm
+class DSEnable:
+    def __init__(s): s.enabled = False; s.locked = False
+    def can_enable(s): return True
+    def why_not(s): return ""
+    def is_enabled(s): return s.enabled
+    def set_game_lock(s, v): s.locked = v
+    def game_set_enabled(s, v, reason): s.enabled = v; return True
+class DSSounds:
+    def __init__(s): s.played = []
+    def load(s): pass
+    def play(s, k): s.played.append((CLOCK() + TICK, k))   # played for the coming tick
+ds, sounds = DSEnable(), DSSounds()
+game = GameController(ds, sounds)
+def telemetry_now():
+    tm = {}
+    for provider in robot.telemetry.providers: tm.update(provider())
+    return tm
+def wheels(): return [round(m.duty(), 3) for m in rc.drivetrain.motors.values()]
+def match_tick(n=1, drive=(0, 0, 0)):
+    for _ in range(n):
+        acts = game.tick(CLOCK() + TICK)          # the DS decides, then sends
+        tick(enabled=ds.enabled, drive=drive, extra=acts, light=ROOM)
+        game.on_telemetry(telemetry_now())
+
+press("force_coral_in_gripper"); settle()       # somewhere other than a fresh boot
+tick(enabled=False, n=3, light=ROOM)
+corals = SM.corals_accepted
+t_start = CLOCK() + TICK
+check("Start: the game starts", game.start(t_start))
+match_tick(10)
+check("countdown: the robot DISABLED, and set to HANDOFF - the coral preloaded in the cradle "
+      "(confirmed by telemetry)", not robot.enabled and SM.state == HANDOFF and game.preload_confirmed)
+check("...no pickup reverse and no rumble for it: nothing arrived",
+      rc.intake.mode == "stopped" and SM.corals_accepted == corals)
+FORWARD = (0.6, 0, 0)
+def match_until(cond, limit_ms, drive=(0, 0, 0)):
+    """Tick until cond(); returns the ms after Start it became true."""
+    while not cond() and CLOCK() - t_start < limit_ms:
+        match_tick(1, drive=drive)
+    return CLOCK() - t_start
+match_until(lambda: False, 3000)
+still = True
+while not robot.enabled and CLOCK() - t_start < 6000:     # the driver pushes the stick early
+    still = still and all(w == 0.0 for w in wheels())
+    match_tick(1, drive=FORWARD)
+check("...the stick held forward before the start does nothing while disabled", still)
+t_auto = CLOCK() - t_start
+check("5 s after Start: ENABLED, with the auto start sound (%d ms)" % t_auto,
+      robot.enabled and t_auto == 5000 and sounds.played[-1][1] == "auto_start"
+      and [k for _, k in sounds.played] == ["countdown"] * 4 + ["auto_start"]
+      and [t - t_start for t, k in sounds.played] == [1000, 2000, 3000, 4000, 5000])
+match_tick(1, drive=FORWARD)
+check("...and the held stick drives the robot at once, the next tick (wheels %s)" % wheels(),
+      all(w > 0 for w in wheels()))
+check("...while the enable's homing runs - with the coral angle, in HANDOFF",
+      SM.state == HANDOFF and ARM.target == constants.HOMING_ARM_ANGLE_WITH_CORAL)
+t = match_until(lambda: SM.state == CORAL_IN_GRIPPER, 20000)
+check("...then the handoff, inside autonomous: CORAL_IN_GRIPPER at %d ms" % t,
+      SM.state == CORAL_IN_GRIPPER and t < 20000 and EL.fault is None)
+t = match_until(lambda: not robot.enabled, 30000)
+check("15 s of autonomous: DISABLED at %d ms, the auto end sound - the motors stopped" % t,
+      t == 20000 and sounds.played[-1][1] == "auto_end" and all(w == 0.0 for w in wheels())
+      and pulses() == expect(0))
+t = match_until(lambda: robot.enabled, 30000)
+check("5 s later (%d ms): ENABLED for teleop, the teleop start sound - and it homes, as every "
+      "enable does" % t, t == 25000 and sounds.played[-1][1] == "teleop_start"
+      and SM.activity() == "homing")
+t = match_until(lambda: sounds.played[-1][1] == "endgame", 170000)
+check("20 s before the end (%d ms): the endgame alert, still enabled" % t,
+      t == 140000 and robot.enabled)
+t = match_until(lambda: not robot.enabled, 170000)
+check("2:15 of teleop (%d ms): DISABLED, the game end sound, the match over" % t,
+      t == 160000 and sounds.played[-1][1] == "game_end" and game.match.phase == gm.OVER
+      and pulses() == expect(0))
+check("...the robot's state survives: still CORAL_IN_GRIPPER", SM.state == CORAL_IN_GRIPPER)
+tick(n=2, light=ROOM); homing_done(); settle()
+press("reset_state"); settle()
+press("game_preload_coral")
+check("the preload while ENABLED and homed: HANDOFF, and the handoff starts at once "
+      "(HANDOFF has no pose to move to)", SM.state == HANDOFF and active() == "handoff")
+until(lambda: SM.state == CORAL_IN_GRIPPER, 1000); settle()
+check("...and completes", at(CORAL_IN_GRIPPER))
+press("reset_state"); settle()
 
 # ================================================ the shipped tuning
 print("\n== the shipped tuning, played through the simulator ==")

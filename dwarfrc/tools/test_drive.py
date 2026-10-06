@@ -288,6 +288,9 @@ dt = Drivetrain(telemetry=tel, expander=mcp)
 dt.motors = build_drive_motors(mcp)
 dt._direction_ok = True
 dt.mag = FakeMag()
+check("boots robot-oriented, as FIELD_ORIENTED_DEFAULT says (the human's preference)",
+      dt.field_oriented is False and constants.FIELD_ORIENTED_DEFAULT is False)
+dt.set_field_oriented(True)                  # R3 - the rest of this section is field-oriented
 dt.periodic()
 check("forward captured from the first healthy reading", dt.field_forward_rad==0.0)
 

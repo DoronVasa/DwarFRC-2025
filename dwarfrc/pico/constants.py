@@ -272,10 +272,11 @@ MAG_FIELD_MIN_LSB = 120.0
 MAG_FIELD_MAX_LSB = 1200.0
 
 # --------------------------------------------------------------- drive
-# Field-oriented by default. Falls back to robot-oriented automatically
+# Robot-oriented at boot - the human's preference (2026-10); R3 toggles
+# field-oriented. Field-oriented falls back to robot-oriented automatically
 # if the magnetometer is missing or unhealthy - a robot you cannot steer
 # is worse than one steered in the wrong frame.
-FIELD_ORIENTED_DEFAULT = True
+FIELD_ORIENTED_DEFAULT = False
 
 # --------------------------------------------------------------- input shaping
 # The PC already applies deadband and response curve before transmitting.

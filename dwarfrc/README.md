@@ -58,12 +58,15 @@ ambient light, the automatic reverse), the robot's 7-state state machine
 (`ARCHITECTURE.md` §17). **Phase 3 step 2 works on the robot too:** the
 elevator (two continuous servos, the encoder, current-sensed homing and a
 safety latch), the arm, the gripper, the handoff and scoring routines,
-and every L1-L4 transition (`ARCHITECTURE.md` §18). **Phase 3 step 3 is
-written and host-tested but not yet run on the robot:** the RGB status
-LEDs (a colour and blink for every state, routine, action and warning; a
-rainbow while disabled), mirrored on the DualSense's lightbar, and a
-rumble when the robot takes a coral (`ARCHITECTURE.md` §19; bring-up in
-`docs/SETUP.md` §6e). `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
+and every L1-L4 transition (`ARCHITECTURE.md` §18). **So does Phase 3
+step 3:** the RGB status LEDs (a colour and blink for every state,
+routine, action and warning; a rainbow while disabled), mirrored on the
+DualSense's lightbar, and a rumble when the robot takes a coral
+(`ARCHITECTURE.md` §19). **The driver station's Game option is written and
+host-tested but not yet run with the robot:** a simulated FRC match -
+countdown, 15 s of driver-controlled "autonomous", teleop, the human's
+sounds - starting with a coral preloaded in the cradle (`ARCHITECTURE.md`
+§20; `docs/SETUP.md` §6f). `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
 before it is written** — ask, don't infer it from the hardware.
 
 Five things a new agent should not re-derive:
@@ -189,8 +192,11 @@ pc/                      # PySide6 driver station
   network/                 # link.py (control/telemetry), discovery.py (beacon)
   input/                    # controller.py, bindings.py, bindings.json,
                             # feedback.py (lightbar mirror, rumble)
+  game/                     # the Game option: match.py (timeline), controller.py,
+                            # sounds.py; the .wav files are in "Game Sounds/"
   ui/                        # enable_toggle, connection_status, telemetry_view (plots),
-                             # state_view (state values, tabbed), log_view
+                             # state_view (state values, tabbed), log_view,
+                             # game_panel (the Game box)
 ```
 
 ## Where things live, when you need to change something
@@ -222,6 +228,9 @@ pc/                      # PySide6 driver station
 | a status LED colour or blink rate, the rainbow, brightness | `constants.STATUS_LEDS` / `STATUS_RAINBOW_MS` / `STATUS_LED_BRIGHTNESS` |
 | what wins when several apply (fault, handoff, scoring...) | `pico/status_leds.py` `choose()` |
 | the controller's lightbar mirror, the coral rumble (length, strength) | `pc/input/bindings.json` "feedback" |
+| the match timings (countdown, auto, pause, teleop, endgame) | `pc/game/match.py`, top of the file |
+| a match sound | the .wav in `pc/Game Sounds/` (names in `pc/game/match.py` `SOUNDS`) |
+| field-oriented or robot-oriented at boot | `constants.FIELD_ORIENTED_DEFAULT` (False: robot-oriented) |
 
 ## Conventions
 

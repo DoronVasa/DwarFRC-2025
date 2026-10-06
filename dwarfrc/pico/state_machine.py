@@ -220,6 +220,14 @@ class RobotStateMachine:
         the enable's homing uses the with-coral arm angle)."""
         self._force(CORAL_IN_GRIPPER)
 
+    def preload_coral(self):
+        """The driver station's Game option, at the start of a match: a coral
+        is preloaded IN THE CRADLE, so the robot starts in HANDOFF and the
+        handoff runs after the enable's homing. Sent while disabled, during
+        the countdown; repeated until telemetry shows HANDOFF, so it is
+        idempotent. No pickup reverse and no rumble: nothing arrived."""
+        self._force(HANDOFF)
+
     def _force(self, state):
         """Cancel what this machine started - except homing, which is the
         elevator finding itself and lands in the new state's pose anyway -
@@ -237,6 +245,8 @@ class RobotStateMachine:
         if (self.enabled and self.elevator is not None
                 and not self.elevator.homed and self.elevator.fault is None):
             self._home("not homed")
+        elif state == HANDOFF:
+            self._start_handoff()     # HANDOFF has no pose: it has a routine
         else:
             self._move_to_pose()
 

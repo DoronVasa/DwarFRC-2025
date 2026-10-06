@@ -186,6 +186,11 @@ class RobotContainer:
                           RequestCommand("force_coral_in_gripper",
                                          sm.force_coral_in_gripper,
                                          when_disabled=True))
+        # Not a button: the driver station's Game option sends it while
+        # disabled at the start of a match - a coral preloaded in the cradle.
+        self.bind_pressed("game_preload_coral",
+                          RequestCommand("game_preload_coral", sm.preload_coral,
+                                         when_disabled=True))
         # Held: the gripper runs out in any state, overriding only the
         # gripper (commands/elevator_commands.py).
         self.bind_held("reverse_gripper", ReverseGripperCommand(self.gripper))

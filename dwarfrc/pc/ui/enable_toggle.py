@@ -11,6 +11,12 @@ Rules this widget enforces, not merely displays:
 
 Space and Enter are global kills, mirroring the FRC Driver Station's habit
 of having keys that always disable regardless of focus within the app.
+
+During a Game (game/controller.py) the game enables and disables the
+robot through game_set_enabled(), and enabling by hand is locked out.
+Disabling is never locked: every disable the game did not ask for - a
+kill key, a click, the link or the controller lost - is announced on
+disableRequested, and ends the game.
 """
 
 from PySide6.QtCore import Qt, Signal
@@ -36,12 +42,14 @@ QPushButton { background:#4a4a4a; color:#bbbbbb; font-size:20px;
 
 class EnableToggle(QWidget):
     enabledChanged = Signal(bool)
+    disableRequested = Signal(str)    # every non-game disable, even a no-op
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._enabled = False
         self._link_ok = False
         self._controller_ok = False
+        self._game_lock = False
 
         self.button = QPushButton("DISABLED")
         self.button.setMinimumHeight(64)
@@ -77,6 +85,25 @@ class EnableToggle(QWidget):
     def can_enable(self):
         return self._link_ok and self._controller_ok
 
+    def why_not(self):
+        missing = []
+        if not self._link_ok:
+            missing.append("no link")
+        if not self._controller_ok:
+            missing.append("no controller")
+        return ", ".join(missing)
+
+    def set_game_lock(self, locked):
+        """While a game runs, only the game enables."""
+        self._game_lock = bool(locked)
+        self._refresh()
+
+    def game_set_enabled(self, value, reason):
+        """The game's own enable / disable: not locked out, not announced on
+        disableRequested. False if it could not enable."""
+        self._apply(value, reason)
+        return self._enabled == bool(value)
+
     def set_link_ok(self, ok):
         self._link_ok = ok
         if not ok and self._enabled:
@@ -96,6 +123,16 @@ class EnableToggle(QWidget):
         self.set_enabled(not self._enabled, "operator")
 
     def set_enabled(self, value, reason=""):
+        """The operator's and the safety paths' enable / disable."""
+        if not value:
+            self.disableRequested.emit(reason)
+        elif self._game_lock:
+            self._refresh()
+            self.hint.setText("the game enables the robot - abort the game to drive freely")
+            return
+        self._apply(value, reason)
+
+    def _apply(self, value, reason):
         value = bool(value) and (self.can_enable() or not value)
         if value and not self.can_enable():
             self._refresh()
@@ -112,6 +149,9 @@ class EnableToggle(QWidget):
         if self._enabled:
             self.button.setText("ENABLED")
             self.button.setStyleSheet(STYLE_ENABLED)
+        elif self._game_lock:
+            self.button.setText("DISABLED\ngame in progress")
+            self.button.setStyleSheet(STYLE_BLOCKED)
         elif self.can_enable():
             self.button.setText("DISABLED\nclick to enable")
             self.button.setStyleSheet(STYLE_DISABLED)
@@ -123,4 +163,7 @@ class EnableToggle(QWidget):
                 missing.append("no controller")
             self.button.setText("DISABLED\n" + ", ".join(missing))
             self.button.setStyleSheet(STYLE_BLOCKED)
-        self.hint.setText(("last change: " + reason) if reason else "")
+        # Only a change (or a refusal) rewrites the hint: _refresh() also
+        # runs every tick with no reason, which must not wipe it.
+        if reason:
+            self.hint.setText("last change: " + reason)

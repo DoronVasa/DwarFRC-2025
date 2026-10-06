@@ -1,6 +1,6 @@
 # Roadmap
 
-## Status: BUILT. Drivetrain, coral path and scoring end working; status LEDs written, not yet run (2026-10).
+## Status: BUILT. Every mechanism and the status LEDs working; the DS Game option written, not yet run (2026-10).
 
 The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
@@ -301,11 +301,12 @@ On the robot, still to do (`docs/SETUP.md` §6d):
       silent" confirmed by the human (2026-10); homing changed to move
       the arm and the elevator together. A preloaded coral: force
       CORAL_IN_GRIPPER while disabled, for now; anything automatic
-      belongs to the proposed Game Option below.
+      belongs to the Game option below (it preloads into the cradle).
 
 **Step 3 — Status LEDs.** (The RSL moved to step 1.) Specified by the
-human as a table (2026-10). **Written and host-tested, not yet run on the
-robot.** Design in `ARCHITECTURE.md` §19; bring-up in `docs/SETUP.md` §6e.
+human as a table (2026-10). **Works on the robot** ("worked as
+intended", 2026-10). Design in `ARCHITECTURE.md` §19; bring-up in
+`docs/SETUP.md` §6e.
 
 - [x] **RGB status LEDs (x2)** — every state, routine, action and warning
       by colour and blink (`constants.STATUS_LEDS`, the human's table):
@@ -321,21 +322,25 @@ robot.** Design in `ARCHITECTURE.md` §19; bring-up in `docs/SETUP.md` §6e.
 
 On the robot, still to do (`docs/SETUP.md` §6e):
 
-- [ ] Check every colour on both LEDs, and the rainbow; set
-      `STATUS_LED_BRIGHTNESS` if they are too bright.
-- [ ] Check the lightbar and the rumble with the DualSense over the
-      connection you drive with (USB or Bluetooth) - neither can be tested
-      off the robot.
-- [ ] Human to confirm the decisions in `ARCHITECTURE.md` §19 "Decided
-      where the spec was silent".
+- [x] Reported working on the robot by the human ("worked as
+      intended", 2026-10).
 
-**Proposed, not yet scheduled — the "Game Option" (2026-10).** A
-driver-station mode that runs a full simulated FRC match. Mostly DS-side.
-The only place the human wants preloaded-coral logic is inside it, so
-"how is a preloaded coral declared" waits for it. The human will specify
-it when it is scheduled; when they do, settle how the match's
-autonomous period is handled, since this robot never runs autonomous
-logic (README hard constraints).
+**The Game option (2026-10)** - a simulated FRC match on the driver
+station, specified by the human. **Written and host-tested, not yet run
+with the robot.** `ARCHITECTURE.md` §20; how to run one in
+`docs/SETUP.md` §6f.
+
+- [x] A 5 s countdown with the human's sounds, 15 s of "autonomous" -
+      the driver drives, so the no-autonomous-code rule stands - 5 s
+      disabled, 2:15 of teleop with the endgame alert 20 s before the
+      end, then disabled and "Restart game".
+- [x] The match starts with a coral preloaded in the cradle: HANDOFF,
+      the handoff after the first enable's homing.
+- [x] A stick held through the countdown drives at the first enable.
+- [x] Any disable the game did not ask for ends it; only the game
+      enables while it runs.
+- [x] The robot boots robot-oriented (`FIELD_ORIENTED_DEFAULT = False`).
+- [ ] Run a match with the robot and the real sounds.
 
 ### Verified in host-side testing (Phase 3 so far)
 

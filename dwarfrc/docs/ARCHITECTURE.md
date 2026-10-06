@@ -6,9 +6,10 @@ passed) and the drivetrain works on it** — the pin map and the MCP23017
 direction pins are done (§15) and the robot drives correctly (2026-10b).
 The coral path (intake, straightinator, cradle), the state machine and the
 RSL run on the robot (§17), and so does the scoring end - elevator, arm,
-gripper, homing, the safety latch and the routines (§18). The RGB status
-LEDs and the controller's lightbar and rumble are written and host-tested
-but not yet run on the robot (§19). §14 lists what the rewire changed,
+gripper, homing, the safety latch and the routines (§18) - and the RGB
+status LEDs with the controller's lightbar and rumble (§19). The driver
+station's Game option, a simulated FRC match, is written and host-tested
+but not yet run with the robot (§20). §14 lists what the rewire changed,
 and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
@@ -1203,7 +1204,7 @@ over it shaded it into false flags (the human's request, 2026-10).
 | D-pad left | `reset_state` (force EMPTY) | any state, also while disabled |
 | R1 (held) | `reverse_gripper` | the gripper out at `GRIPPER_EJECT_SPEED`, in any state |
 | L2 / L1 (held) | `intake_coral` / `unjam_coral` | moved from R2/R1 by the human after the first drive test |
-| R3 | `toggle_field_oriented` | moved here by the spec |
+| R3 | `toggle_field_oriented` | moved here by the spec; the robot boots robot-oriented since 2026-10 (`FIELD_ORIENTED_DEFAULT`) |
 
 The D-pad was rearranged after the first robot test (2026-10): down had
 been force EMPTY and up home, which the human found confusing.
@@ -1367,7 +1368,10 @@ value seen and a drop (a reboot) only reset the count. It rumbles when
 the cradle flags the coral - the handoff routine itself starts
 `HANDOFF_DELAY_MS` later.
 
-### Decided where the spec was silent - for the human to confirm
+### Decided where the spec was silent
+
+The human reported step 3 "worked as intended" on the robot (2026-10)
+and asked for no change to these.
 
 1. **L1 (unjam) also shows INTAKE**, not just L2: both are the operator
    running the intake. The automatic pickup reverse only ever happens in
@@ -1395,5 +1399,89 @@ pico/status_leds.py        # choose + draw + StatusLights (the two LEDs)
 pico/hal/rgb_led.py        # one RGB LED: active low, built off, writes on change
 pc/input/feedback.py       # lightbar mirror (robot clock) + rumble on a coral
 tools/test_status.py       # choose / draw / driver / DS feedback / Pico-vs-DS parity
+```
+
+## 20. The Game option: a simulated FRC match (driver station)
+
+Specified by the human (2026-10). Entirely on the driver station except
+one robot action; the robot never knows it is in a match.
+
+### The match
+
+| From Start | Phase | The robot | Sound (`pc/Game Sounds`) |
+|---|---|---|---|
+| 0 s | countdown, 5 s | DISABLED; set to HANDOFF (the preloaded coral) | `Count Down.wav` at 1, 2, 3, 4 s |
+| 5 s | "autonomous", 15 s | ENABLED - the driver drives | `Auto Start Sound.wav` |
+| 20 s | between periods, 5 s | DISABLED | `Auto End And Game End.wav` |
+| 25 s | teleop, 2:15 | ENABLED | `TeleOp Start Sound.wav` |
+| 2:15 - 0:20 | endgame | - | `Endgame Alert.wav` |
+| 2:15 | over | DISABLED; "Restart game" | `Auto End And Game End.wav` |
+
+The countdown follows the spec literally: one sound on every second of
+the five, the fifth being the auto start - four beeps, then the start.
+**"Autonomous" is the driver driving**: the README's hard rule - no
+autonomous logic - stands; the period only exists for the match's shape.
+The DS enables and disables exactly as the button does (the same
+`EnableToggle`, the same control frames). Every enable homes the elevator,
+so the robot homes at the start of both periods - as on any enable.
+
+**A stick held through the countdown** drives the robot the moment it
+enables: the game runs first in each DS tick and the frame it enables
+carries the sticks as they are held. Presses are not queued (a press
+while disabled never fires late), but held buttons take effect at once.
+
+**The preloaded coral**: the human's match starts with a coral in the
+cradle, not the gripper, so the robot starts in HANDOFF. The DS sends the
+action `game_preload_coral` - not on any button - which forces HANDOFF
+while disabled (`RobotStateMachine.preload_coral`), so the auto enable
+homes and then runs the handoff. No pickup reverse and no rumble: nothing
+arrived. One UDP frame can be lost, so it is resent every 250 ms during
+the countdown until telemetry shows HANDOFF; if it never does, the DS
+logs a warning. Forced while enabled, HANDOFF starts the handoff at once.
+
+### Safety rules (game/controller.py)
+
+- **Any disable the game did not ask for ends the game** - Space, Enter,
+  DISABLE, clicking ENABLED, the link or the controller lost, the app
+  closing - in any phase, the countdown and the pause included. A game is
+  never paused: it would otherwise re-enable the robot at teleop by
+  itself after the operator stopped it. `EnableToggle.disableRequested`
+  announces every such disable; the game's own go through
+  `game_set_enabled` and are not announced.
+- **While a game runs only the game enables**: clicking the enable button
+  is refused, with the reason on the hint line. Disabling is never locked.
+- **It will not start** without a link and a controller, or with the
+  elevator's safety latch set (only the home button clears that). If a
+  period cannot be enabled - the controller went away meanwhile - the game
+  ends there.
+- The Start / Abort / Restart button never takes keyboard focus, so the
+  kill keys can never start a game.
+
+### Layout
+
+`pc/game/match.py` is the timeline - pure, the timings at the top (FRC's)
+- and `pc/game/controller.py` runs it against the enable switch, the
+sounds and telemetry, with no Qt, so a whole match runs in the host tests
+on a fake clock, and end to end against the simulated robot.
+`pc/game/sounds.py` plays the .wav files with pygame's mixer: no audio, or
+a missing file, is a log line and silence, never a stopped match.
+`pc/ui/game_panel.py` is the view: phase, clock (amber in the endgame),
+and Start / Abort / Restart, under the enable button.
+
+### Also in this change
+
+`FIELD_ORIENTED_DEFAULT = False`: the robot boots robot-oriented, the
+human's preference; R3 still toggles. And the enable button's hint line
+("last change: ...") is no longer wiped every tick.
+
+### Files added
+
+```
+pc/game/match.py        # the timeline, phases, sounds - pure
+pc/game/controller.py   # runs a match: enable, sounds, the preloaded coral, the safety rules
+pc/game/sounds.py       # pygame mixer, best effort
+pc/ui/game_panel.py     # the Game box in the DS
+pc/Game Sounds/         # the human's .wav files
+tools/test_game.py      # the timeline + controller on a fake clock
 ```
 
