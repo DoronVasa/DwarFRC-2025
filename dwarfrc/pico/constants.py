@@ -310,11 +310,11 @@ STRAIGHTINATOR_SPEED = 1.0
 # second is spat back out. L2 cannot interrupt it.
 PICKUP_REVERSE_MS = 250
 PICKUP_REVERSE_INTAKE_SPEED = 0.4
-PICKUP_REVERSE_STRAIGHTINATOR_SPEED = 0.2
+PICKUP_REVERSE_STRAIGHTINATOR_SPEED = 0.5
 
 # L1 held: manual unjam, both backwards. Separate from the pickup reverse
 # on purpose. Starting values only - nobody has tuned these yet.
-UNJAM_INTAKE_SPEED = 0.2
+UNJAM_INTAKE_SPEED = 0.4
 UNJAM_STRAIGHTINATOR_SPEED = 1.0
 
 # --------------------------------------------------------------- cradle
@@ -325,7 +325,7 @@ UNJAM_STRAIGHTINATOR_SPEED = 1.0
 # Higher reading = brighter (LDR to 3V3, 10k to GND, junction on GP26).
 #
 # The two knobs that define the "spike":
-CRADLE_DROP_FRACTION = 0.55       # how far below ambient: 0.5 = half as bright
+CRADLE_DROP_FRACTION = 0.2       # how far below ambient: 0.5 = half as bright
 CRADLE_DROP_MS = 100             # ...and for how long, continuously
 #
 # Tuning for the baseline itself - leave these alone unless the plot says
@@ -425,7 +425,7 @@ ARM_SETTLE_MS = 150
 # Roller on GRIPPER TB6612 channel A. Speeds in routines are SIGNED: +
 # pulls a coral in, - pushes it out. In a coral-holding pose it runs at
 # GRIPPER_HOLD_SPEED (0 = off).
-GRIPPER_HOLD_SPEED = 0.0
+GRIPPER_HOLD_SPEED = 0.2
 # R1 held: the gripper runs OUT at this speed (0..1) in any state, on top of
 # whatever the scoring end is doing - for a coral the state machine does not
 # know is there. Nothing else changes: not the state, not the elevator.
