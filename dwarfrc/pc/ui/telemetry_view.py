@@ -13,6 +13,7 @@ one that forgets what happened ten minutes ago.
 from collections import deque
 
 import pyqtgraph as pg
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 HISTORY = 600          # 60s at 10Hz
@@ -21,10 +22,10 @@ pg.setConfigOptions(antialias=True, background=None, foreground="#bbb")
 
 
 class _Series:
-    def __init__(self, plot, colour, name):
+    def __init__(self, plot, colour, name, width=2):
         self.t = deque(maxlen=HISTORY)
         self.v = deque(maxlen=HISTORY)
-        self.curve = plot.plot(pen=pg.mkPen(colour, width=2), name=name)
+        self.curve = plot.plot(pen=pg.mkPen(colour, width=width), name=name)
 
     def add(self, t_s, value):
         if value is None:
@@ -50,8 +51,12 @@ class TelemetryView(QWidget):
         # Elevator tuning: homing ends when this holds above
         # HOMING_CURRENT_A for HOMING_CURRENT_MS; anything else above
         # SAFETY_CURRENT_A for SAFETY_CURRENT_MS faults the elevator.
+        # The target and the commanded speed show what the closed loop is
+        # doing: a position past the target, then a negative speed, is an
+        # overshoot being pulled back.
         self.plot_elevator = self._make_plot(
-            "Elevator servo current (A, orange) / position (counts, blue)")
+            "Elevator: current (A, orange) / commanded speed (-1..1, purple) / "
+            "position (counts, blue) / target (counts, dashed)")
 
         self.s_loop = _Series(self.plot_loop, "#4aa3df", "loop_hz")
         self.s_battery = _Series(self.plot_battery, "#e0a33e", "battery_v")
@@ -60,6 +65,7 @@ class TelemetryView(QWidget):
         self.s_ambient = _Series(self.plot_cradle, "#7fc36b", "cradle_ambient")
         self.s_line = _Series(self.plot_cradle, "#c25b5b", "cradle_line")
         self.s_current = _Series(self.plot_elevator, "#e0a33e", "elevator_current")
+        self.s_speed = _Series(self.plot_elevator, "#b07fd8", "elevator_speed", width=1)
         # Position shares the plot on a second axis: counts and amps differ
         # by two orders of magnitude.
         self._pos_view = pg.ViewBox()
@@ -74,6 +80,14 @@ class TelemetryView(QWidget):
         self._pos_view.addItem(self._pos_curve)
         self._pos_t = deque(maxlen=HISTORY)
         self._pos_v = deque(maxlen=HISTORY)
+        # The target, on the position axis. No target (idle, homing) is a
+        # gap in the line, not a drop to zero.
+        self._target_curve = pg.PlotCurveItem(
+            pen=pg.mkPen("#4aa3df", width=1, style=Qt.PenStyle.DashLine),
+            connect="finite")
+        self._pos_view.addItem(self._target_curve)
+        self._target_t = deque(maxlen=HISTORY)
+        self._target_v = deque(maxlen=HISTORY)
 
         plots = QVBoxLayout()
         plots.addWidget(self.plot_loop)
@@ -106,7 +120,13 @@ class TelemetryView(QWidget):
         self.s_ambient.add(t_s, msg.get("cradle_ambient"))
         self.s_line.add(t_s, msg.get("cradle_line"))
         self.s_current.add(t_s, msg.get("elevator_current"))
+        self.s_speed.add(t_s, msg.get("elevator_speed"))
         if msg.get("elevator_pos") is not None:
             self._pos_t.append(t_s)
             self._pos_v.append(float(msg["elevator_pos"]))
             self._pos_curve.setData(list(self._pos_t), list(self._pos_v))
+        if "elevator_target" in msg:
+            target = msg["elevator_target"]
+            self._target_t.append(t_s)
+            self._target_v.append(float("nan") if target is None else float(target))
+            self._target_curve.setData(list(self._target_t), list(self._target_v))

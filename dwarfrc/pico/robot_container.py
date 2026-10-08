@@ -186,8 +186,12 @@ class RobotContainer:
                           RequestCommand("force_coral_in_gripper",
                                          sm.force_coral_in_gripper,
                                          when_disabled=True))
+        self.bind_pressed("force_handoff",
+                          RequestCommand("force_handoff", sm.force_handoff,
+                                         when_disabled=True))
         # Not a button: the driver station's Game option sends it while
-        # disabled at the start of a match - a coral preloaded in the cradle.
+        # disabled at the start of a match - a coral preloaded where
+        # GAME_PRELOAD_STATE says (the gripper, or the cradle).
         self.bind_pressed("game_preload_coral",
                           RequestCommand("game_preload_coral", sm.preload_coral,
                                          when_disabled=True))
@@ -217,13 +221,16 @@ class RobotContainer:
         self._bindings[action] = (TOGGLE, command)
 
     # --------------------------------------------------------------- tick
-    def poll(self, enabled):
+    def poll(self, enabled, resumed=False):
         """Translate the current action state into scheduler activity.
 
         Edges are drained every tick regardless of enabled state, so a
         press that happened while disabled cannot fire late on enable.
         Commands that opt into runsWhenDisabled() still get their edges,
         which is what lets heading calibration run on the bench.
+
+        `resumed`: this tick's enable is the link coming back after the
+        watchdog disabled the robot, not the operator's (main.py).
         """
         pressed, released = self.state.take_edges()
         held = set(self.state.actions_held)
@@ -268,7 +275,7 @@ class RobotContainer:
 
         self._poll_cradle(enabled)
         if self.state_machine is not None:
-            self.state_machine.on_tick(enabled)
+            self.state_machine.on_tick(enabled, resumed=resumed)
 
     def _poll_cradle(self, enabled):
         """Coral flags are drained every tick, so one raised while disabled

@@ -62,11 +62,15 @@ and every L1-L4 transition (`ARCHITECTURE.md` §18). **So does Phase 3
 step 3:** the RGB status LEDs (a colour and blink for every state,
 routine, action and warning; a rainbow while disabled), mirrored on the
 DualSense's lightbar, and a rumble when the robot takes a coral
-(`ARCHITECTURE.md` §19). **The driver station's Game option is written and
-host-tested but not yet run with the robot:** a simulated FRC match -
-countdown, 15 s of driver-controlled "autonomous", teleop, the human's
-sounds - starting with a coral preloaded in the cradle (`ARCHITECTURE.md`
-§20; `docs/SETUP.md` §6f). `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
+(`ARCHITECTURE.md` §19). **So does the driver station's Game option:** a
+simulated FRC match - countdown, 15 s of driver-controlled "autonomous",
+teleop, the human's sounds - starting with a coral preloaded
+(`ARCHITECTURE.md` §20; `docs/SETUP.md` §6f). After the second robot
+test (`ARCHITECTURE.md` §21): no homing when the robot re-enables
+because the link came back, force HANDOFF on D-pad right, the game's
+preload state in `GAME_PRELOAD_STATE` (now the gripper - untested on the
+robot), and the elevator's "drop after a level" read as an overshoot,
+with a tuning fix proposed. `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
 before it is written** — ask, don't infer it from the hardware.
 
 Five things a new agent should not re-derive:

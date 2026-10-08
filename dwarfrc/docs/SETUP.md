@@ -563,7 +563,7 @@ Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
 1. **Enable.** The log says `homing (enabled)`: the carriage goes down
    to the stop while the arm swings to its homing angle, `elevator
    homed`, and it settles in EMPTY's pose. `elevator_homed` TRUE, `elevator_pos` 0.
-2. **The latch.** Watch the *Elevator servo current / position* plot over
+2. **The latch.** Watch the *Elevator* plot (current, commanded speed, position, target) over
    a few moves, a coral held at L4 included. `SAFETY_CURRENT_A` held for
    `SAFETY_CURRENT_MS` must sit above every normal move's peak and below a
    stall. If a normal move trips it (`elevator_fault` goes red), raise one
@@ -589,6 +589,8 @@ Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
 | D-pad down | Homes, from any state; holding a coral, it ends in CORAL_IN_GRIPPER |
 | D-pad left | EMPTY at once, from any state (force EMPTY) |
 | D-pad up | CORAL_IN_GRIPPER at once, from any state (force CORAL_IN_GRIPPER) - also while disabled, for a coral loaded by hand |
+| D-pad right | HANDOFF at once, and the handoff starts (force HANDOFF) - for a coral the cradle missed; also while disabled, then it runs after the enable's homing |
+| Pull the hotspot's plug for a moment while enabled | `link stale` then `link acquired`: the robot re-enables **without homing** and carries on (`link back - resuming ...`). Disable before the link returns, or wait over a second (the driver station disables itself), and the next enable homes as usual |
 | Hold R1 | The gripper runs out at `GRIPPER_EJECT_SPEED`, whatever the state; nothing else moves or changes |
 | Darken the cradle while holding a coral | Nothing - the cradle is ignored in CORAL_IN_GRIPPER and L1-L4 |
 | Block the carriage mid-move (a stick, not fingers) | After `SAFETY_CURRENT_MS` it stops and `elevator_fault` turns red. Nothing on the scoring end moves - not even after re-enabling - until home (D-pad down) |
@@ -660,13 +662,20 @@ Ctrl+R in the driver station reloads them.
 
 The **Game** box under the enable button runs a simulated FRC match. It
 needs the robot connected and the controller in, and no elevator fault
-(press home first). Put a coral in the **cradle** - the match starts with
-one preloaded there - and press **Start game**:
+(press home first). The match starts with a coral preloaded where
+`GAME_PRELOAD_STATE` in `pico/constants.py` says - the Game box shows it
+before Start ("starts in ..."):
+
+- `"CORAL_IN_GRIPPER"` (shipped): put the coral **in the gripper**. Not
+  yet tried on the robot - watch the first auto enable's homing closely.
+- `"HANDOFF"`: put it in the **cradle**; the robot hands it off.
+
+Then press **Start game**:
 
 | Time | What happens |
 |---|---|
-| 0-5 s | GET READY 5..1, the robot disabled and set to HANDOFF; a beep at 1, 2, 3 and 4 s |
-| 5 s | Auto start sound, ENABLED for 15 s of "autonomous" - you drive. It homes, then hands the coral off |
+| 0-5 s | GET READY 5..1, the robot disabled and set to the preload state; a beep at 1, 2, 3 and 4 s |
+| 5 s | Auto start sound, ENABLED for 15 s of "autonomous" - you drive. It homes (the arm at the with-coral angle), then rests in CORAL_IN_GRIPPER's pose - or, from HANDOFF, hands the coral off |
 | 20 s | Auto end sound, DISABLED for 5 s |
 | 25 s | Teleop start sound, ENABLED for 2:15 - it homes again, as on every enable |
 | 0:20 left | Endgame alert; the clock turns amber |
@@ -709,6 +718,16 @@ made its spike: it went the wrong way (§6d step 3), or `HOMING_CURRENT_A`
 is above what a stall reads (a 0.1 Ω shunt never reads above 0.82 A).
 `... step N timed out` - a routine target it cannot reach, often a pose
 above the real top of travel.
+
+**The elevator reaches a level, then drops a count or two and stays.**
+Most likely an overshoot being pulled back, not a sag (`ARCHITECTURE.md`
+§21): in the *Elevator* plot the position goes above the dashed target,
+the purple speed goes negative, and it settles within
+`ELEVATOR_TOLERANCE_COUNTS` of the target with the current back to idle.
+Raise `ELEVATOR_PROP_BAND_COUNTS` (4 -> 8) so it slows down earlier; if
+the levels then sit lower than you want, raise those poses in
+`routines.py`. Settled *below* the target by more than the tolerance with
+the speed at 0 is something else - send the plot.
 
 **The carriage creeps or bobs when it should be still.**
 Stop trim (§6d step 2). Holding pushes a sagging carriage back, so one

@@ -183,6 +183,27 @@ check("a robot that never confirms the preload: warned at the auto start, and th
       any(l == "WARN" and "never confirmed" in t for l, t in logs) and not g.preload_pending
       and run(g, 5020, 6000) == [])
 
+print("\n== where the preloaded coral is: the robot says ==")
+def says(state, preload):
+    return lambda t: {"robot_state": state, "elevator_fault": None, "game_preload_state": preload}
+en, snd, logs, g = new()
+g.start(0)
+sent = run(g, 0, 700, telemetry=says("HANDOFF", "CORAL_IN_GRIPPER"))
+check("a robot that preloads CORAL_IN_GRIPPER (GAME_PRELOAD_STATE): HANDOFF is not the preload "
+      "done - still sending", len(sent) == 3 and not g.preload_confirmed)
+sent = run(g, 700, 2000, telemetry=says("CORAL_IN_GRIPPER", "CORAL_IN_GRIPPER"))
+check("...CORAL_IN_GRIPPER is: confirmed, no more requests, and the log says which",
+      sent == [] and g.preload_confirmed
+      and any("preloaded coral (CORAL_IN_GRIPPER)" in t for _, t in logs))
+en, snd, logs, g = new()
+g.start(0)
+sent = run(g, 0, 700, telemetry=says("CORAL_IN_GRIPPER", "HANDOFF"))
+check("a robot that preloads HANDOFF: CORAL_IN_GRIPPER is not the preload done",
+      len(sent) == 3 and not g.preload_confirmed)
+g.on_telemetry({"robot_state": "EMPTY", "elevator_fault": None})
+check("telemetry with no game_preload_state (firmware from before it): HANDOFF, as that "
+      "firmware does", g.preload_state == "HANDOFF")
+
 print("\n" + "=" * 54)
 print("FAILURES: %d" % len(fails))
 for f in fails: print("  -", f)

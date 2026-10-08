@@ -437,6 +437,17 @@ GRIPPER_EJECT_SPEED = 1.0
 # overlapping the reverse. Default: just after PICKUP_REVERSE_MS.
 HANDOFF_DELAY_MS = 300
 
+# --------------------------------------------------------------- game
+# The driver station's Game option starts every match with a preloaded
+# coral. Where it is, and so the state the robot starts the match in:
+#   "CORAL_IN_GRIPPER"  in the gripper. The auto enable homes with the
+#                       with-coral arm angle, then the robot sits in
+#                       CORAL_IN_GRIPPER's pose. UNTESTED on the robot, and
+#                       a little risky the way it is built (2026-10).
+#   "HANDOFF"           in the cradle. The auto enable homes, then the
+#                       handoff runs. Tested.
+GAME_PRELOAD_STATE = "CORAL_IN_GRIPPER"
+
 # --------------------------------------------------------------- status lights
 # Both RGB LEDs are COMMON ANODE: a leg lights when its pin goes LOW, so
 # every duty is inverted and duty_u16(0) is FULL brightness. The RSL is a
@@ -578,6 +589,10 @@ def check_fractions():
     if not ARM_MIN_ANGLE <= HOMING_ARM_ANGLE <= ARM_MAX_ANGLE or not (
             ARM_MIN_ANGLE <= HOMING_ARM_ANGLE_WITH_CORAL <= ARM_MAX_ANGLE):
         problems.append("a HOMING_ARM_ANGLE is outside ARM_MIN/MAX_ANGLE")
+    if GAME_PRELOAD_STATE not in ("CORAL_IN_GRIPPER", "HANDOFF"):
+        problems.append("GAME_PRELOAD_STATE = %r: want \"CORAL_IN_GRIPPER\" "
+                        "or \"HANDOFF\" - the game will preload HANDOFF"
+                        % (GAME_PRELOAD_STATE,))
     return problems
 
 

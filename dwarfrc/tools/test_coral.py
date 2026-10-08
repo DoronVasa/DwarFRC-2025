@@ -186,6 +186,13 @@ with patched(PICKUP_REVERSE_STRAIGHTINATOR_SPEED=1.5, CRADLE_DROP_FRACTION=0.0):
 
 # ========================================================== drop detector
 print("\n== cradle drop detector ==")
+# The detector and cradle tests run on a FIXED set of cradle values, not on
+# whatever constants.py holds today, so tuning the cradle on the robot can
+# never break them. The shipped values are checked by check_fractions() above.
+CRADLE_PROFILE = dict(CRADLE_DROP_FRACTION=0.55, CRADLE_DROP_MS=100,
+                      CRADLE_BASELINE_FALL_MS=5000, CRADLE_BASELINE_RISE_MS=250,
+                      CRADLE_REARM_MS=300, CRADLE_MIN_AMBIENT=1500)
+_cradle_profile = patched(**CRADLE_PROFILE); _cradle_profile.__enter__()
 def feed(det, level, ms, t, step=TICK):
     """Feed a constant level for `ms`. Returns (t, [times it fired])."""
     fired, end = [], t + ms
@@ -256,6 +263,7 @@ check("telemetry: raw, ambient, drop line, drop, flag, dark, count",
 s.broken = True; CLOCK.advance(TICK); c.periodic()
 check("a failed ADC read is counted, not raised", c.read_errors == 1)
 check("the cradle has no outputs: stop() is a harmless no-op", c.stop() is None)
+_cradle_profile.__exit__(None, None, None)
 
 # ===================================================== state machine (unit)
 print("\n== state machine ==")

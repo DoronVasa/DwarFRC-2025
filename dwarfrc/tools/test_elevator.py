@@ -79,6 +79,7 @@ PROFILE = dict(
     ARM_MIN_US=544, ARM_MAX_US=2400, ARM_MIN_ANGLE=0, ARM_MAX_ANGLE=180,
     ARM_MAX_DEG_PER_S=600, ARM_SETTLE_MS=150,
     GRIPPER_HOLD_SPEED=0.0, GRIPPER_EJECT_SPEED=1.0, HANDOFF_DELAY_MS=300,
+    GAME_PRELOAD_STATE="HANDOFF",
     PICKUP_REVERSE_MS=250, CRADLE_DROP_FRACTION=0.5, CRADLE_DROP_MS=100,
     CRADLE_REARM_MS=300, CRADLE_MIN_AMBIENT=1500,
     CRADLE_BASELINE_FALL_MS=5000, CRADLE_BASELINE_RISE_MS=250,
@@ -1092,10 +1093,87 @@ tick()
 tick(enabled=False, held={R1}, n=3)
 check("R1 while DISABLED does nothing", GR.motor.duty() == 0.0)
 tick(enabled=False, n=2); tick(); homing_done(); settle()
-until(lambda: robot.failsafe, send=False)
-check("the PC goes silent while asking for ENABLED: status LEDs go to the rainbow - they follow "
-      "the failsafe, like the RSL", robot.failsafe and robot.state.enabled and led() == "DISABLED")
-tick(); homing_done(); settle()
+
+print("\n-- the link drops for a moment --")
+def link_drop(**kw):
+    """The PC's frames stop until the watchdog disables the robot. The
+    driver station is still asking for ENABLED when they start again."""
+    until(lambda: robot.failsafe, send=False, **kw)
+def resume_lows(**kw):
+    """Settle, noting where the carriage goes on the way."""
+    lows = [PLANT.pos]
+    for _ in range(1500):
+        tick(**kw); lows.append(PLANT.pos)
+        if at_rest(): break
+    return min(lows)
+press("elevator_l4"); settle()
+n0 = len(LOGS); pos = PLANT.pos
+link_drop()
+check("the PC goes silent while asking for ENABLED: failsafe - servos stopped, and the status "
+      "LEDs go to the rainbow: they follow the failsafe, like the RSL",
+      robot.failsafe and robot.state.enabled and not robot.enabled and led() == "DISABLED"
+      and pulses() == expect(0) and SM.state == L4)
+tick()
+check("frames again, still asking for ENABLED: re-enabled WITHOUT homing - it carries on in L4",
+      robot.enabled and SM.state == L4 and EL.homed and active() != "Home"
+      and logged("link back - resuming L4 without homing", n0) and not logged("homing (", n0))
+low = resume_lows()
+check("...back on L4's pose, the carriage never sent down (lowest %.1f, was %.1f)" % (low, pos),
+      at(L4) and low >= pos - 1)
+press("elevator_l2"); tick(n=5)
+n0 = len(LOGS)
+link_drop(); tick()
+check("a drop in the middle of a move to L2: the move carries on, no homing",
+      SM.state == L2 and active() == "pose L2" and not logged("homing (", n0))
+settle()
+check("...and gets there", at(L2))
+press("score"); tick(n=5)
+n0 = len(LOGS)
+link_drop()
+check("a drop in the middle of scoring: the routine is cut short, still L2",
+      SM.state == L2 and logged("scoring ended: interrupted", n0))
+tick()
+check("...link back: back to L2's pose (the coral may still be there), no homing",
+      SM.state == L2 and logged("link back - resuming L2 without homing", n0)
+      and not logged("homing (", n0))
+settle()
+check("...at L2's pose, ready to score again", at(L2))
+press("reset_state"); settle()
+tick(light=ROOM, n=20)
+until(lambda: SM.state == HANDOFF, light=DARK)
+until(lambda: routine() == "handoff 2/3", 300, light=DARK)
+n0 = len(LOGS)
+link_drop(light=DARK)
+check("a drop in the middle of the handoff: cut short, still HANDOFF",
+      SM.state == HANDOFF and SM.active is None and logged("handoff ended: interrupted", n0))
+tick(light=DARK)
+check("...link back: the handoff starts again from step 1 - no homing first",
+      routine() == "handoff 1/3" and not logged("homing (", n0)
+      and logged("link back - resuming HANDOFF without homing", n0))
+until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=DARK); tick(light=ROOM); settle()
+check("...and completes: CORAL_IN_GRIPPER", SM.state == CORAL_IN_GRIPPER and at(CORAL_IN_GRIPPER))
+press("elevator_l4"); settle()
+press("home_elevator"); tick(n=3)                     # a long way down from L4
+n0 = len(LOGS)
+link_drop()
+check("a drop in the middle of a homing: cut short, the elevator NOT homed",
+      not EL.homed and EL.mode == "idle" and SM.active is None)
+tick()
+check("...link back: that homing carries on - nothing can move un-homed - and says why",
+      active() == "Home" and logged("homing (link back - the drop cut a homing short)", n0))
+homing_done(); settle()
+check("...then CORAL_IN_GRIPPER's pose", SM.state == CORAL_IN_GRIPPER and at(CORAL_IN_GRIPPER))
+n0 = len(LOGS)
+link_drop(); tick(enabled=False, n=3); tick()
+check("frames say DISABLED before the robot is enabled again (the operator, or the driver "
+      "station's own link-lost disable): that enable is theirs, and homes as usual",
+      active() == "Home" and logged("homing (enabled)", n0))
+homing_done(); settle()
+n0 = len(LOGS)
+tick(enabled=False, n=3); link_drop(); tick()
+check("disabled by the operator, THEN the link drops, then frames asking for ENABLED: "
+      "the operator's enable - it homes", active() == "Home" and logged("homing (enabled)", n0))
+homing_done(); settle()
 
 print("\n-- forcing a state --")
 press("reset_state"); settle()
@@ -1129,6 +1207,46 @@ check("Force CORAL_IN_GRIPPER during homing: the state changes, the SAME homing 
       SM.state == CORAL_IN_GRIPPER and SM.active is homing)
 homing_done(); settle()
 check("...and lands in CORAL_IN_GRIPPER's pose", at(CORAL_IN_GRIPPER))
+press("reset_state"); settle()
+
+print("\n-- forcing HANDOFF: a coral the cradle did not see --")
+n0 = len(LOGS); corals = SM.corals_accepted
+press("force_handoff", light=ROOM)
+check("Force HANDOFF from EMPTY: HANDOFF, and the handoff starts at once - no "
+      "HANDOFF_DELAY_MS wait, the coral has been sitting there",
+      SM.state == HANDOFF and active() == "handoff" and routine() == "handoff 1/3"
+      and logged("state EMPTY -> HANDOFF (set by the operator)", n0))
+check("...no pickup reverse, and corals_accepted unchanged: no rumble, nothing was seen arriving",
+      rc.intake.mode != "pickup_reverse" and SM.corals_accepted == corals)
+check("...status LEDs: HANDOFF", led() == "HANDOFF")
+until(lambda: routine() == "handoff 2/3", 300, light=ROOM)
+first = SM.active
+tick(held={"force_handoff"}, light=ROOM)
+check("Force HANDOFF again mid-handoff: the handoff starts again (a new one, from step 1)",
+      SM.state == HANDOFF and SM.active is not first and active() == "handoff"
+      and first.result is None)
+tick(light=ROOM)
+until(lambda: SM.state == CORAL_IN_GRIPPER, 1000, light=ROOM); settle()
+check("...and completes: CORAL_IN_GRIPPER", at(CORAL_IN_GRIPPER))
+press("reset_state"); settle()
+tick(enabled=False, n=3)
+press("force_handoff", enabled=False)
+check("Force HANDOFF while DISABLED: the state changes, nothing moves",
+      SM.state == HANDOFF and SM.active is None and pulses() == expect(0))
+tick()
+check("...enabled: homes first, with the with-coral arm angle, status LEDs HANDOFF",
+      active() == "Home" and ARM.target == constants.HOMING_ARM_ANGLE_WITH_CORAL
+      and led() == "HANDOFF")
+until(lambda: active() == "handoff", 1000)
+check("...then the handoff, from step 1", routine() == "handoff 1/3")
+until(lambda: SM.state == CORAL_IN_GRIPPER, 1000); settle()
+press("reset_state"); settle()
+press("home_elevator"); homing = SM.active; press("force_handoff")
+check("Force HANDOFF during homing: HANDOFF, the SAME homing carries on",
+      SM.state == HANDOFF and SM.active is homing)
+homing_done()
+check("...and the handoff follows it", active() == "handoff" and routine() == "handoff 1/3")
+until(lambda: SM.state == CORAL_IN_GRIPPER, 1000); settle()
 press("reset_state"); settle()
 
 print("\n-- a routine step that homes (elevator=HOME) --")
@@ -1265,10 +1383,12 @@ press("force_coral_in_gripper"); settle()       # somewhere other than a fresh b
 tick(enabled=False, n=3, light=ROOM)
 corals = SM.corals_accepted
 t_start = CLOCK() + TICK
-check("Start: the game starts", game.start(t_start))
+check("GAME_PRELOAD_STATE = \"HANDOFF\" (the coral preloaded in the cradle) - Start: the "
+      "game starts", game.start(t_start))
 match_tick(10)
 check("countdown: the robot DISABLED, and set to HANDOFF - the coral preloaded in the cradle "
-      "(confirmed by telemetry)", not robot.enabled and SM.state == HANDOFF and game.preload_confirmed)
+      "(confirmed by telemetry)", not robot.enabled and SM.state == HANDOFF and game.preload_confirmed
+      and telemetry_now()["game_preload_state"] == HANDOFF)
 check("...no pickup reverse and no rumble for it: nothing arrived",
       rc.intake.mode == "stopped" and SM.corals_accepted == corals)
 FORWARD = (0.6, 0, 0)
@@ -1321,6 +1441,44 @@ until(lambda: SM.state == CORAL_IN_GRIPPER, 1000); settle()
 check("...and completes", at(CORAL_IN_GRIPPER))
 press("reset_state"); settle()
 
+with patched(GAME_PRELOAD_STATE="CORAL_IN_GRIPPER"):
+    tick(enabled=False, n=3, light=ROOM)
+    t_start = CLOCK() + TICK
+    game.on_telemetry(telemetry_now())
+    check("GAME_PRELOAD_STATE = \"CORAL_IN_GRIPPER\" (the coral preloaded in the gripper) - "
+          "Start, from EMPTY: the game starts", SM.state == EMPTY and game.start(t_start))
+    acts = game.tick(CLOCK() + TICK)
+    game.on_telemetry(telemetry_now())
+    check("...the driver station does not take EMPTY as the preload done",
+          acts == [PRELOAD_ACTION] and not game.preload_confirmed)
+    tick(enabled=ds.enabled, extra=acts, light=ROOM); game.on_telemetry(telemetry_now())
+    check("countdown: the robot DISABLED, and set to CORAL_IN_GRIPPER - nothing moves "
+          "(confirmed by telemetry)", not robot.enabled and SM.state == CORAL_IN_GRIPPER
+          and game.preload_confirmed and SM.active is None and pulses() == expect(0)
+          and telemetry_now()["game_preload_state"] == CORAL_IN_GRIPPER)
+    match_until(lambda: robot.enabled, 6000)
+    check("auto: ENABLED - the enable's homing with the coral angle, still CORAL_IN_GRIPPER",
+          SM.state == CORAL_IN_GRIPPER and SM.activity() == "homing"
+          and ARM.target == constants.HOMING_ARM_ANGLE_WITH_CORAL)
+    match_until(lambda: SM.activity() is None and at(CORAL_IN_GRIPPER), 20000)
+    check("...then CORAL_IN_GRIPPER's pose, no handoff (%d ms after Start)" % (CLOCK() - t_start),
+          SM.state == CORAL_IN_GRIPPER and at(CORAL_IN_GRIPPER) and CLOCK() - t_start < 20000
+          and EL.fault is None)
+    game.abort("test done"); match_tick(2)
+    press("reset_state"); settle()
+    press("game_preload_coral")
+    check("the preload while ENABLED and homed: CORAL_IN_GRIPPER, moving to its pose",
+          SM.state == CORAL_IN_GRIPPER and active() == "pose CORAL_IN_GRIPPER")
+    settle(); press("reset_state"); settle()
+with patched(GAME_PRELOAD_STATE="L4"):
+    w = constants.check_fractions()
+    press("game_preload_coral")
+    check("GAME_PRELOAD_STATE neither of the two: check_fractions says so, and the preload "
+          "is HANDOFF, the tested one", len(w) == 1 and "GAME_PRELOAD_STATE" in w[0]
+          and SM.state == HANDOFF and telemetry_now()["game_preload_state"] == HANDOFF)
+    until(lambda: SM.state == CORAL_IN_GRIPPER, 1000); settle()
+press("reset_state"); settle()
+
 # ================================================ the shipped tuning
 print("\n== the shipped tuning, played through the simulator ==")
 # The human's real numbers - constants.py and routines.py as committed - on
@@ -1360,7 +1518,7 @@ class Snap:
 ACTIONS = json.load(open(os.path.join(ROOT, "pc/input/bindings.json")))["actions"]
 BUTTON_FOR = dict((action, button) for button, action in ACTIONS.items())
 SCORING = ("elevator_l1", "elevator_l2", "elevator_l3", "elevator_l4", "score", "home_elevator",
-           "force_coral_in_gripper")
+           "force_coral_in_gripper", "force_handoff")
 for action in SCORING + ("reset_state", "reverse_gripper", "toggle_field_oriented"):
     button = BUTTON_FOR.get(action)
     b = Bindings(os.path.join(ROOT, "pc/input/bindings.json"))
@@ -1368,9 +1526,9 @@ for action in SCORING + ("reset_state", "reverse_gripper", "toggle_field_oriente
     check("%s -> %s" % (button, action), button is not None and pressed == [action])
 check("the Pico binds every scoring-end action as a PRESS",
       all(rc._bindings[a][0] == "pressed" for a in SCORING))
-check("...and only home and force-CORAL_IN_GRIPPER also work while disabled",
+check("...and only home, force-CORAL_IN_GRIPPER and force-HANDOFF also work while disabled",
       [a for a in SCORING if rc._bindings[a][1].runsWhenDisabled()]
-      == ["home_elevator", "force_coral_in_gripper"])
+      == ["home_elevator", "force_coral_in_gripper", "force_handoff"])
 check("R1 (reverse_gripper) is a HELD binding that does nothing while disabled",
       rc._bindings["reverse_gripper"][0] == "held"
       and not rc._bindings["reverse_gripper"][1].runsWhenDisabled())

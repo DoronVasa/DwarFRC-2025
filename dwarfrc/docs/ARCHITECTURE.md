@@ -1073,7 +1073,8 @@ stop and that encoder count becomes 0. No spike within
 `HOMING_TIMEOUT_MS` faults the elevator, and homing refuses to start
 without a working current sensor (it could never find the bottom).
 
-It runs on every enable, after every scoring routine, on the home button
+It runs on every enable by the operator (not when the link comes back -
+§21), after every scoring routine, on the home button
 (D-pad down) in any state, and as a routine step written
 `Step(elevator=HOME)` (below). Afterwards a robot holding a coral (CORAL_IN_GRIPPER, L1-L4)
 goes to CORAL_IN_GRIPPER, HANDOFF restarts its handoff (still waiting out
@@ -1170,6 +1171,7 @@ still climbing - and score waits until the pose is actually reached.
 | From | Event | To | What runs |
 |---|---|---|---|
 | any | enable | unchanged until homing ends | homing (not if the elevator is faulted) |
+| any | the link comes back, still ENABLED (§21) | unchanged | **no homing**: HANDOFF restarts its handoff, any other state its pose |
 | EMPTY | cradle flags a coral | HANDOFF | pickup reverse at once; the handoff `HANDOFF_DELAY_MS` later |
 | HANDOFF | handoff routine done | CORAL_IN_GRIPPER | its pose |
 | CORAL_IN_GRIPPER | X / O / Square / Triangle | L1 / L2 / L3 / L4 | that level's pose |
@@ -1179,6 +1181,7 @@ still climbing - and score waits until the pose is actually reached.
 | any | home (D-pad down) | after homing: as above | clears an elevator fault, homes |
 | any | force EMPTY (D-pad left) | EMPTY | cancels what the machine started (not homing); EMPTY's pose |
 | any | force CORAL_IN_GRIPPER (D-pad up) | CORAL_IN_GRIPPER | the same, into CORAL_IN_GRIPPER's pose |
+| any | force HANDOFF (D-pad right) | HANDOFF | the same, then the handoff at once (after homing, if homing) |
 | HANDOFF | cradle flags a coral | unchanged | pickup reverse only - a second coral is spat out |
 | CORAL_IN_GRIPPER, L1-L4 | cradle flags a coral | unchanged | **nothing** - ignored (logged INFO) |
 
@@ -1189,7 +1192,9 @@ level, before the pose is reached, or with the elevator not ready.
 Disabled mid-routine, the state stays where it was - disabling does not
 move a coral - and the enable's homing picks it up: an interrupted
 handoff restarts from step 1, an interrupted score returns to
-CORAL_IN_GRIPPER (the coral may not have left). The cradle is ignored
+CORAL_IN_GRIPPER (the coral may not have left). After a link drop there
+is no homing (§21): the handoff restarts, a score goes back to its
+level's pose. The cradle is ignored
 while a coral is in the gripper: on the robot, the arm and gripper moving
 over it shaded it into false flags (the human's request, 2026-10).
 
@@ -1201,6 +1206,7 @@ over it shaded it into false flags (the human's request, 2026-10).
 | R2 | `score` | only at a level's pose |
 | D-pad down | `home_elevator` | any state; also clears a fault while disabled |
 | D-pad up | `force_coral_in_gripper` | any state, also while disabled |
+| D-pad right | `force_handoff` | any state, also while disabled (since 2026-10, §21) |
 | D-pad left | `reset_state` (force EMPTY) | any state, also while disabled |
 | R1 (held) | `reverse_gripper` | the gripper out at `GRIPPER_EJECT_SPEED`, in any state |
 | L2 / L1 (held) | `intake_coral` / `unjam_coral` | moved from R2/R1 by the human after the first drive test |
@@ -1222,8 +1228,9 @@ The state does not change, and it does nothing while disabled.
 while disabled it sets the state, moves nothing, and the enable's homing
 then uses the with-coral arm angle.
 
-The handoff has no button: it starts by itself `HANDOFF_DELAY_MS` after
-the cradle flags a coral (0 = at once, overlapping the pickup reverse).
+The handoff starts by itself `HANDOFF_DELAY_MS` after the cradle flags a
+coral (0 = at once, overlapping the pickup reverse) - or at once on
+**force HANDOFF** (D-pad right, §21), for a coral the cradle missed.
 
 ### Decided where the spec was silent - confirmed by the human (2026-10)
 
@@ -1257,7 +1264,8 @@ the cradle flags a coral (0 = at once, overlapping the pickup reverse).
 `elevator_skipped`, `arm_angle`, `arm_target`, `gripper_duty`, `ina_ok`,
 `ina_clipped`, `ina_error`, `routine`, `at_pose`, `gripper_override`;
 `battery_v` now comes from the INA226. The driver station plots servo
-current against position, which is the tuning view for homing and the
+current against position (and, since 2026-10, the target and the
+commanded speed - §21), which is the tuning view for homing and the
 latch, and shows `elevator_fault` in red, naming the button bound to
 `home_elevator`, while it is latched.
 
@@ -1410,7 +1418,7 @@ one robot action; the robot never knows it is in a match.
 
 | From Start | Phase | The robot | Sound (`pc/Game Sounds`) |
 |---|---|---|---|
-| 0 s | countdown, 5 s | DISABLED; set to HANDOFF (the preloaded coral) | `Count Down.wav` at 1, 2, 3, 4 s |
+| 0 s | countdown, 5 s | DISABLED; set to `GAME_PRELOAD_STATE` (the preloaded coral) | `Count Down.wav` at 1, 2, 3, 4 s |
 | 5 s | "autonomous", 15 s | ENABLED - the driver drives | `Auto Start Sound.wav` |
 | 20 s | between periods, 5 s | DISABLED | `Auto End And Game End.wav` |
 | 25 s | teleop, 2:15 | ENABLED | `TeleOp Start Sound.wav` |
@@ -1423,21 +1431,27 @@ the five, the fifth being the auto start - four beeps, then the start.
 autonomous logic - stands; the period only exists for the match's shape.
 The DS enables and disables exactly as the button does (the same
 `EnableToggle`, the same control frames). Every enable homes the elevator,
-so the robot homes at the start of both periods - as on any enable.
+so the robot homes at the start of both periods - as on any operator
+enable.
 
 **A stick held through the countdown** drives the robot the moment it
 enables: the game runs first in each DS tick and the frame it enables
 carries the sticks as they are held. Presses are not queued (a press
 while disabled never fires late), but held buttons take effect at once.
 
-**The preloaded coral**: the human's match starts with a coral in the
-cradle, not the gripper, so the robot starts in HANDOFF. The DS sends the
-action `game_preload_coral` - not on any button - which forces HANDOFF
-while disabled (`RobotStateMachine.preload_coral`), so the auto enable
-homes and then runs the handoff. No pickup reverse and no rumble: nothing
-arrived. One UDP frame can be lost, so it is resent every 250 ms during
-the countdown until telemetry shows HANDOFF; if it never does, the DS
-logs a warning. Forced while enabled, HANDOFF starts the handoff at once.
+**The preloaded coral**: where it is is `GAME_PRELOAD_STATE` in
+`pico/constants.py` (since 2026-10, §21): `"CORAL_IN_GRIPPER"` - the
+default, in the gripper - or `"HANDOFF"`, in the cradle (the first
+version's only choice). The DS sends the action `game_preload_coral` -
+not on any button - which forces that state while disabled
+(`RobotStateMachine.preload_coral`), so the auto enable homes (with the
+with-coral arm angle) and then either rests in CORAL_IN_GRIPPER's pose or
+runs the handoff. No pickup reverse and no rumble: nothing arrived. One
+UDP frame can be lost, so it is resent every 250 ms during the countdown
+until telemetry shows the robot in the state its `game_preload_state`
+telemetry names (HANDOFF from firmware that does not send it); if it
+never does, the DS logs a warning. The Game box shows that state before
+Start ("starts in CORAL_IN_GRIPPER").
 
 ### Safety rules (game/controller.py)
 
@@ -1485,3 +1499,106 @@ pc/Game Sounds/         # the human's .wav files
 tools/test_game.py      # the timeline + controller on a fake clock
 ```
 
+## 21. After the second robot test (2026-10)
+
+Four reports from the robot, all driven by the human's tests.
+
+### No homing when the link comes back
+
+The log showed `link stale (250ms) - failsafe, motors zeroed`,
+`state -> DISABLED`, `link acquired`, `state -> ENABLED`,
+`homing (enabled)`: a WiFi blip, and the re-enable homed the elevator
+with nobody expecting it - which can catch the elevator or arm on
+something. The human's rule: **in this case and only this case**, the
+enable does not home.
+
+`main.py` tracks `disabled_by_link`: set when the watchdog's failsafe is
+what disabled the robot, cleared by any frame that says disabled. If the
+robot re-enables while it is set, nobody chose to enable - the driver
+station was still asking for ENABLED when frames arrived again - and
+`RobotContainer.poll(enabled, resumed)` passes that to
+`RobotStateMachine.on_tick`. The encoder counted all along, so home is
+still good, and the robot carries on:
+
+| When the link dropped | When it comes back |
+|---|---|
+| resting in a pose, or moving to one | that state's pose (L4 stays L4) |
+| scoring | back to the level's pose - the coral may still be there |
+| the handoff | the handoff restarts from step 1 |
+| homing (any kind) | homing carries on: the elevator is un-homed, nothing else could move |
+| elevator faulted | nothing, as on any enable |
+
+Everything else homes as before: the operator's enable, the first enable
+after boot, the Game option's periods. The driver station disables itself
+after 1 s without telemetry (`EnableToggle.set_link_ok`), and that
+disable reaches the robot first when frames return - so only a blip
+shorter than about a second resumes; no time limit was needed on the
+robot (decided where the spec was silent).
+
+### Force HANDOFF (D-pad right)
+
+The cradle sometimes misses a coral (the human is tuning it and has added
+onboard lights for the LDR). `force_handoff` forces HANDOFF the way D-pad
+up forces CORAL_IN_GRIPPER: from any state, also while disabled; the
+handoff starts at once - not `HANDOFF_DELAY_MS` later, the coral has been
+sitting there - or after the homing in progress, or after the enable's
+homing. Pressed during a handoff it restarts it from step 1. No pickup
+reverse and no rumble: nothing was seen arriving (decided where the spec
+was silent).
+
+### The game's preloaded coral: in the gripper, or in the cradle
+
+`GAME_PRELOAD_STATE = "CORAL_IN_GRIPPER"` (the human's request), with
+`"HANDOFF"` one edit away: the human called the gripper start untested
+and, the way the robot is built, a little risky. Any other value is
+reported by `check_fractions()` at boot and preloads HANDOFF, the tested
+one. Telemetry carries `game_preload_state` so the driver station waits
+for the right state (§20).
+
+### The elevator "goes down a bit" after reaching a level
+
+The human's plot: current high through the climb, a sharp current peak
+exactly at the top of the position trace, then the position drops a
+couple of counts and stays - with the current back to idle. Read from
+that plot:
+
+- **Idle current after the drop means the servos are stopped**, so the
+  loop considers itself on target (within `ELEVATOR_TOLERANCE_COUNTS`).
+  A carriage that had sagged below the target would be pushed back up,
+  and draw current.
+- **The current peak at the position peak is the servos reversing.** The
+  climb coasted past the target by more than the tolerance; the loop
+  drove it back down (gravity helping), stopped at the edge of the
+  tolerance band, and it settled there.
+- So the robot ends where the pose says; it is the peak that is too
+  high. "Sometimes" fits: how far it coasts depends on the load, the arm,
+  a coral, the battery.
+
+A scratch model (the real `Elevator.control()` against a carriage that
+lags its command by 0.1-0.15 s - invented physics, plausibility only)
+gives exactly that: 6 -> 20 peaks at 22 and settles at 21 with the
+shipped loop (`ELEVATOR_PROP_BAND_COUNTS = 4`, pose speed 1.0 - full
+speed until 4 counts out, still 0.5 at 2 counts out); with a band of 8 it
+stops at 20 without overshooting.
+
+Not changed yet - the human's tuning, and the cause is an inference from
+one plot. The driver station's elevator plot now also draws the target
+(dashed) and the commanded speed (purple, -1..1), so the next capture
+settles it: a position above the dashed line followed by a negative
+speed is this overshoot. The proposed fix is tuning, not code:
+`ELEVATOR_PROP_BAND_COUNTS` 4 -> 8 (slow down earlier), and if the levels
+then sit lower than wanted, raise those poses by a count or two - they may
+have been judged against the overshoot.
+
+### Files changed
+
+```
+pico/main.py                 # disabled_by_link; poll(enabled, resumed)
+pico/robot_container.py      # force_handoff binding; resumed passed through
+pico/state_machine.py        # resume without homing; force_handoff; preload_state()
+pico/constants.py            # GAME_PRELOAD_STATE (+ its check)
+pc/input/bindings.json       # dpad_right -> force_handoff
+pc/game/controller.py        # waits for the robot's game_preload_state
+pc/ui/game_panel.py          # "starts in ..." before Start
+pc/ui/telemetry_view.py      # elevator target + commanded speed
+```

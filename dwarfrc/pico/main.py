@@ -55,6 +55,10 @@ class Robot:
         self.status_lights = None     # ...and the status LEDs straight after
         self.enabled = False          # effective state, after failsafe
         self.failsafe = True          # starts true: nothing heard yet
+        # The robot is disabled because the LINK dropped, and nothing has
+        # said "disabled" since. If it re-enables, that is the link coming
+        # back, not the operator: the state machine resumes without homing.
+        self.disabled_by_link = False
         self.loop_hz = 0.0
         self._loop_count = 0
         self._loop_window_start = now_ms()
@@ -166,18 +170,27 @@ class Robot:
 
         # A stale link overrides whatever enabled value was last received.
         want_enabled = self.state.enabled and not stale
+        resumed = False
         if want_enabled != self.enabled:
             self.enabled = want_enabled
             self.telemetry.log("INFO", "state -> %s" %
                                ("ENABLED" if want_enabled else "DISABLED"))
-            if not want_enabled:
+            if want_enabled:
+                resumed = self.disabled_by_link
+            else:
                 self.state.zero_inputs()
+            self.disabled_by_link = not want_enabled and stale
+        elif not stale and not self.state.enabled:
+            # A frame says disabled - the operator, or the driver station's
+            # own link-lost disable (pc/ui/enable_toggle.py, after 1 s). The
+            # next enable is theirs, and homes as usual.
+            self.disabled_by_link = False
         self.scheduler.set_enabled(self.enabled)
         # Driven from the same effective state the failsafe just decided,
         # never from what the PC asked for. Before anything below can raise.
         self.signal_light.update(self.enabled, t)
 
-        self.container.poll(self.enabled)
+        self.container.poll(self.enabled, resumed)
 
         # Order is load-bearing: zero first, then run commands. When
         # disabled, commands do not run at all and the zeroing above is

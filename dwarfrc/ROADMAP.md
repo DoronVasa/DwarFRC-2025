@@ -326,21 +326,41 @@ On the robot, still to do (`docs/SETUP.md` §6e):
       intended", 2026-10).
 
 **The Game option (2026-10)** - a simulated FRC match on the driver
-station, specified by the human. **Written and host-tested, not yet run
-with the robot.** `ARCHITECTURE.md` §20; how to run one in
-`docs/SETUP.md` §6f.
+station, specified by the human. **Works on the robot** (2026-10: "all of
+the crucial software is now done, tested on the robot, and working").
+`ARCHITECTURE.md` §20; how to run one in `docs/SETUP.md` §6f.
 
 - [x] A 5 s countdown with the human's sounds, 15 s of "autonomous" -
       the driver drives, so the no-autonomous-code rule stands - 5 s
       disabled, 2:15 of teleop with the endgame alert 20 s before the
       end, then disabled and "Restart game".
 - [x] The match starts with a coral preloaded in the cradle: HANDOFF,
-      the handoff after the first enable's homing.
+      the handoff after the first enable's homing. Since the second test,
+      `GAME_PRELOAD_STATE` chooses - the gripper (shipped) or the cradle.
 - [x] A stick held through the countdown drives at the first enable.
 - [x] Any disable the game did not ask for ends it; only the game
       enables while it runs.
 - [x] The robot boots robot-oriented (`FIELD_ORIENTED_DEFAULT = False`).
-- [ ] Run a match with the robot and the real sounds.
+- [x] Run a match with the robot and the real sounds.
+
+**After the second robot test (2026-10)** - four reports from the human.
+`ARCHITECTURE.md` §21.
+
+- [x] **No homing when the link comes back.** A WiFi blip disables the
+      robot (the watchdog); re-enabled by the link returning - nobody
+      chose to enable - it carries on without homing: its pose, or the
+      handoff restarted. Every other enable still homes.
+- [x] **Force HANDOFF on D-pad right**, for a coral the cradle missed.
+- [x] **`GAME_PRELOAD_STATE`**: the game starts with the coral in the
+      gripper (CORAL_IN_GRIPPER, shipped) or in the cradle (HANDOFF).
+- [ ] Run a match with `GAME_PRELOAD_STATE = "CORAL_IN_GRIPPER"` on the
+      robot - untested, and a little risky the way the robot is built.
+- [x] **The elevator drops a little after reaching a level:** read from
+      the human's plot as an overshoot pulled back to the target. The
+      driver station's elevator plot now shows the target and the
+      commanded speed.
+- [ ] Capture that plot when it happens again; if it is the overshoot,
+      `ELEVATOR_PROP_BAND_COUNTS` 4 -> 8 (and re-check the level poses).
 
 ### Verified in host-side testing (Phase 3 so far)
 

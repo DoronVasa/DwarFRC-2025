@@ -78,6 +78,10 @@ class GamePanel(QGroupBox):
             note = (match.reason or "") if match.phase == m.ABORTED else ""
             if why:
                 note = (note + " - " if note else "") + "can't start: " + why
+            else:
+                # Which state the robot preloads to (GAME_PRELOAD_STATE in
+                # pico/constants.py), so it is no surprise at Start.
+                note = (note + " - " if note else "") + "starts in " + self.game.preload_state
         state = (title, colour, clock, button, note, match.running or not why)
         if state == self._shown:
             return

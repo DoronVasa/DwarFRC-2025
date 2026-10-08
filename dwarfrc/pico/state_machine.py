@@ -9,10 +9,11 @@ The robot's state machine: where the coral is, and where the scoring end
     L1-L4 --score (R2), once at the pose--> scoring routine --> EMPTY --> home
     any state --D-pad left--> EMPTY                 (force)
     any state --D-pad up--> CORAL_IN_GRIPPER        (force)
+    any state --D-pad right--> HANDOFF              (force)
     any state --D-pad down--> home, then (see "Homing")
 
 Buttons are as bound in pc/input/bindings.json (2026-10); the actions are
-reset_state, force_coral_in_gripper and home_elevator. The cradle is
+reset_state, force_coral_in_gripper, force_handoff and home_elevator. The cradle is
 ignored while a coral is in the gripper (CORAL_IN_GRIPPER, L1-L4): the arm
 and gripper moving over it shade it.
 
@@ -38,6 +39,17 @@ the home button (in any state). A routine can also home it as one of its
 steps (Step(elevator=HOME), commands/routine.py). Afterwards: a robot holding a coral (CORAL_IN_
 GRIPPER, L1-L4) goes to CORAL_IN_GRIPPER; HANDOFF restarts the handoff;
 EMPTY stays EMPTY. Each lands in its pose.
+
+The one enable that does NOT home: the link coming back. If the watchdog
+disabled the robot (a WiFi blip) and the driver station is still asking
+for enabled when frames arrive again, nobody chose to enable - an
+unexpected homing could catch the elevator or arm on something (the
+human's call, 2026-10). The encoder counted all along, so home is still
+good; the robot just carries on: HANDOFF restarts the handoff, every other
+state goes back to its pose (L4 stays L4). Only a homing the blip cut
+short, which left the elevator un-homed, carries on homing. Any frame that
+says disabled in between - the operator, or the driver station's own
+1-second link-lost disable - makes the next enable a normal one.
 
 ## The elevator fault
 
@@ -112,19 +124,20 @@ class RobotStateMachine:
         return None if self.active is None else self.active.kind
 
     # ------------------------------------------------------------- per tick
-    def on_tick(self, enabled, now=None):
-        """Called every tick by RobotContainer.poll()."""
+    def on_tick(self, enabled, now=None, resumed=False):
+        """Called every tick by RobotContainer.poll(). `resumed`: this
+        tick's enable is the link coming back, not the operator (main.py)."""
         now = now_ms() if now is None else now
         if enabled and not self.enabled:
             self.enabled = True
-            self._on_enable()
+            self._on_enable(resumed)
         elif not enabled:
             self.enabled = False
         if enabled and self.handoff_at is not None and now >= self.handoff_at:
             self.handoff_at = None
             self._start_handoff()
 
-    def _on_enable(self):
+    def _on_enable(self, resumed=False):
         # Homing comes first; it restarts a pending handoff when it is done.
         self.handoff_at = None
         if self.elevator is None:
@@ -133,7 +146,18 @@ class RobotStateMachine:
             self._log("WARN", "enabled with the elevator faulted (%s) - "
                               "press home to re-home" % self.elevator.fault)
             return
-        self._home("enabled")
+        if not resumed:
+            self._home("enabled")
+        elif not self.elevator.homed:
+            self._home("link back - the drop cut a homing short")
+        else:
+            # The link came back: carry on where the robot was, no homing.
+            self._log("INFO", "link back - resuming %s without homing"
+                      % self.state)
+            if self.state == HANDOFF:
+                self._start_handoff()
+            else:
+                self._move_to_pose()
 
     # -------------------------------------------------------------- events
     def coral_detected(self, now=None):
@@ -220,13 +244,31 @@ class RobotStateMachine:
         the enable's homing uses the with-coral arm angle)."""
         self._force(CORAL_IN_GRIPPER)
 
+    def force_handoff(self):
+        """Force HANDOFF (D-pad right): a coral IS in the cradle, whatever the
+        state machine thought - one the cradle did not see. The handoff
+        starts at once, not HANDOFF_DELAY_MS later: the coral has been
+        sitting there. Pressed during a handoff it starts it again from
+        step 1; while homing, the handoff follows the homing; while
+        disabled, it follows the enable's homing. No pickup reverse and no
+        rumble: nothing was seen arriving."""
+        self._force(HANDOFF)
+
+    def preload_state(self):
+        """Where the Game option's preloaded coral is: GAME_PRELOAD_STATE,
+        or HANDOFF (the tested one) if that is not a valid choice."""
+        state = constants.GAME_PRELOAD_STATE
+        return state if state in (CORAL_IN_GRIPPER, HANDOFF) else HANDOFF
+
     def preload_coral(self):
         """The driver station's Game option, at the start of a match: a coral
-        is preloaded IN THE CRADLE, so the robot starts in HANDOFF and the
-        handoff runs after the enable's homing. Sent while disabled, during
-        the countdown; repeated until telemetry shows HANDOFF, so it is
-        idempotent. No pickup reverse and no rumble: nothing arrived."""
-        self._force(HANDOFF)
+        is preloaded, and the robot starts the match in preload_state() -
+        CORAL_IN_GRIPPER (in the gripper: the enable's homing ends in its
+        pose) or HANDOFF (in the cradle: the handoff runs after the enable's
+        homing). Sent while disabled, during the countdown; repeated until
+        telemetry shows that state, so it is idempotent. No pickup reverse
+        and no rumble: nothing arrived."""
+        self._force(self.preload_state())
 
     def _force(self, state):
         """Cancel what this machine started - except homing, which is the
@@ -324,8 +366,8 @@ class RobotStateMachine:
             self._go(CORAL_IN_GRIPPER, "handoff complete")
             self._move_to_pose()
         else:
-            self._log("WARN", "handoff ended: %s - still HANDOFF; it is "
-                              "retried after the next homing" % result)
+            self._log("WARN", "handoff ended: %s - still HANDOFF; it "
+                              "restarts on the next enable or homing" % result)
 
     def _score_done(self, command, result):
         if not self._finished(command):
@@ -360,4 +402,6 @@ class RobotStateMachine:
             "at_pose": self.at_pose() if self.elevator is not None else None,
             "activity": self.activity(),
             "corals_accepted": self.corals_accepted,
+            # The driver station's Game option waits for this state.
+            "game_preload_state": self.preload_state(),
         }

@@ -33,7 +33,9 @@ fails if a single pin disagrees.
 it tick by tick with control frames and a hand-moved clock, the way the PC
 would - so L1/L2/force EMPTY, the cradle, the failsafe and the RSL are all
 exercised through the production control loop, not a re-implementation of
-it. Test doubles shared by the suites live in `fakes.py`.
+it. Its cradle-detector tests run on a fixed set of cradle values, so
+tuning `CRADLE_DROP_FRACTION` and friends never breaks them. Test doubles
+shared by the suites live in `fakes.py`.
 
 `test_elevator.py` does the same against a **simulated elevator**
 (`Plant`): every tick it reads the two servo pulses, moves a carriage

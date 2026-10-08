@@ -21,14 +21,19 @@ Safety rules, all of them deliberate:
 
 The preloaded coral: `game_preload_coral` is sent - like a button press -
 at Start and every PRELOAD_RESEND_MS during the countdown until telemetry
-shows the robot in HANDOFF, because one UDP frame can be lost. The robot
-is disabled then; it homes on the auto enable and runs the handoff.
+shows the robot in the state the robot says it preloads to
+(`game_preload_state`: GAME_PRELOAD_STATE in pico/constants.py -
+CORAL_IN_GRIPPER, or HANDOFF for a coral in the cradle), because one UDP
+frame can be lost. The robot is disabled then; it homes on the auto
+enable, and from HANDOFF runs the handoff.
 """
 
 from game import match as m
 
 PRELOAD_ACTION = "game_preload_coral"
 PRELOAD_RESEND_MS = 250
+# Firmware from before GAME_PRELOAD_STATE does not say: it preloads HANDOFF.
+DEFAULT_PRELOAD_STATE = "HANDOFF"
 
 
 class GameController:
@@ -40,6 +45,7 @@ class GameController:
         self._log = log
         self.match = m.Match()
         self.robot_state = None
+        self.preload_state = DEFAULT_PRELOAD_STATE
         self.elevator_fault = None
         self.preload_pending = False
         self.preload_confirmed = False
@@ -49,12 +55,14 @@ class GameController:
     # ------------------------------------------------------------ inputs
     def on_telemetry(self, msg):
         self.robot_state = msg.get("robot_state", self.robot_state)
+        self.preload_state = msg.get("game_preload_state") or DEFAULT_PRELOAD_STATE
         self.elevator_fault = msg.get("elevator_fault")
         if (self.preload_pending and self._preload_sent is not None
-                and self.robot_state == "HANDOFF"):
+                and self.robot_state == self.preload_state):
             self.preload_pending = False
             self.preload_confirmed = True
-            self.log("INFO", "game: the robot has its preloaded coral (HANDOFF)")
+            self.log("INFO", "game: the robot has its preloaded coral (%s)"
+                     % self.preload_state)
 
     def on_operator_disable(self, reason):
         """Every disable the game did not ask for."""
