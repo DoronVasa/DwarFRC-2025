@@ -22,7 +22,8 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QMainWindow, QSplitter, QVBoxLayout, QWidget
+    QApplication, QHBoxLayout, QMainWindow, QPushButton, QSplitter,
+    QVBoxLayout, QWidget
 )
 
 import protocol
@@ -33,8 +34,10 @@ from game.controller import GameController
 from game.sounds import Sounds
 from network.discovery import Discovery
 from network.link import Link
+from recording.recorder import Recorder
 from ui.connection_status import ConnectionStatus
 from ui.enable_toggle import EnableToggle
+from ui.export_dialog import ExportDialog
 from ui.game_panel import GamePanel
 from ui.log_view import LogView
 from ui.state_view import StateView
@@ -68,12 +71,18 @@ class DriverStation(QMainWindow):
                                            self.bindings.data.get("feedback"))
         self.link = Link(self)
         self.discovery = Discovery(self)
+        # Everything below is also recorded, for "Export to PlotJuggler".
+        self.recorder = Recorder()
 
         self.enable_toggle = EnableToggle()
         self.status = ConnectionStatus()
         self.telemetry_view = TelemetryView()
         self.state_view = StateView()
         self.log_view = LogView()
+        self.log_view.localMessage.connect(
+            lambda level, text: self.recorder.ds_log(level, text, protocol.pc_now_ms()))
+        self.export_dialog = ExportDialog(
+            self.recorder, log=self.log_view.append_local, parent=self)
         # The Game option: a simulated FRC match (game/).
         self.game = GameController(
             self.enable_toggle,
@@ -103,17 +112,30 @@ class DriverStation(QMainWindow):
         left.addWidget(self.status)
         left.addWidget(self.state_view, 1)
 
-        right = QSplitter(Qt.Orientation.Vertical)
-        right.addWidget(self.telemetry_view)
-        right.addWidget(self.log_view)
-        right.setStretchFactor(0, 2)
-        right.setStretchFactor(1, 1)
-        right.setSizes([650, 350])
-        right.setChildrenCollapsible(False)
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.addWidget(self.telemetry_view)
+        split.addWidget(self.log_view)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 1)
+        split.setSizes([650, 350])
+        split.setChildrenCollapsible(False)
+
+        # Never takes focus (like the Game button): Space and Enter are
+        # kill keys and must never press it.
+        export = QPushButton("Export to PlotJuggler...")
+        export.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        export.clicked.connect(self._show_export)
+        tools = QHBoxLayout()
+        tools.addStretch(1)
+        tools.addWidget(export)
+
+        right = QVBoxLayout()
+        right.addLayout(tools)
+        right.addWidget(split, 1)
 
         row = QHBoxLayout()
         row.addLayout(left, 1)
-        row.addWidget(right, 2)
+        row.addLayout(right, 2)
 
         central = QWidget()
         central.setLayout(row)
@@ -133,6 +155,11 @@ class DriverStation(QMainWindow):
         reload_action.setShortcut(QKeySequence("Ctrl+R"))
         reload_action.triggered.connect(self._reload_bindings)
         self.addAction(reload_action)
+
+    def _show_export(self):
+        self.export_dialog.show()
+        self.export_dialog.raise_()
+        self.export_dialog.activateWindow()
 
     def _kill_key(self, name):
         self.enable_toggle.force_disable(name)
@@ -200,6 +227,7 @@ class DriverStation(QMainWindow):
             "telemetry link %s" % ("up" if ok else "lost"))
 
     def _on_telemetry(self, msg):
+        self.recorder.telemetry(msg, protocol.pc_now_ms())
         self.telemetry_view.apply(msg)
         self.state_view.apply(msg)
         self.feedback.on_telemetry(msg, _local_ms())
@@ -207,6 +235,7 @@ class DriverStation(QMainWindow):
         self.status.set_rssi(msg.get("state", {}).get("wifi_rssi"))
 
     def _on_log(self, msg):
+        self.recorder.robot_log(msg, protocol.pc_now_ms())
         self.log_view.append(
             msg.get("level", "INFO"), msg.get("t_ms", 0), msg.get("msg", ""))
 
@@ -250,11 +279,41 @@ class DriverStation(QMainWindow):
             vx = vy = omega = 0.0
 
         self.link.send_control(enabled, vx, vy, omega, held, pressed, released)
+        self.recorder.ds(self._ds_sample(
+            enabled, vx, vy, omega, held, snapshot.connected, now),
+            protocol.pc_now_ms())
 
         self.status.set_link(self.link.link_ok, self.link.telemetry_age_ms())
         self.status.set_counters(
             self.link.sent_count, self.link.telemetry_count,
             self.link.send_errors)
+
+    def _ds_sample(self, enabled, vx, vy, omega, held, controller_ok, now):
+        """The driver station's own values, recorded every tick (only
+        changes are kept) and exported as ds/... columns.
+
+        A value the driver station shows or sends that the robot does not
+        echo back goes here, and is exported with no other change. The
+        robot's telemetry needs nothing: every key in it is exported.
+        Left out on purpose: counters and ages that tick every frame
+        (sent, received, beacon age) - they would defeat the change-only
+        recording, and the rows themselves carry them - and the raw
+        controller axes, which the robot never sees (ds/drive is what the
+        sticks became after bindings.json).
+        """
+        left, endgame = self.game.match.clock(now)
+        return {
+            "enabled": enabled,               # what the DS asked for
+            "drive": {"vx": vx, "vy": vy, "omega": omega},
+            "actions_held": list(held),
+            "controller_ok": controller_ok,
+            "link_ok": self.link.link_ok,
+            "beacon_fresh": self.discovery.beacon_fresh(),
+            "robot_ip": self.link.target_ip,
+            "send_errors": self.link.send_errors,
+            "game": {"phase": self.game.match.phase, "clock_s": left,
+                     "endgame": endgame},
+        }
 
     # -------------------------------------------------------------- close
     def closeEvent(self, event):

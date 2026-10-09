@@ -10,7 +10,7 @@ clock is deliberately not used, so a line in the log and a point on a
 plot always share an x-axis.
 """
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QGroupBox, QHBoxLayout, QPlainTextEdit,
@@ -28,6 +28,10 @@ MAX_LINES = 5000
 
 
 class LogView(QWidget):
+    # Every driver-station message, before the level filter - for the
+    # recording that "Export to PlotJuggler" writes.
+    localMessage = Signal(str, str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self._min_level = 1        # INFO
@@ -93,6 +97,7 @@ class LogView(QWidget):
 
     def append_local(self, level, text):
         """A message from the driver station itself, not the robot."""
+        self.localMessage.emit(level, text)
         self.append(level, 0, "[ds] " + text)
 
 

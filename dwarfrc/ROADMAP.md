@@ -1,6 +1,6 @@
 # Roadmap
 
-## Status: BUILT. Every mechanism and the status LEDs working; the DS Game option written, not yet run (2026-10).
+## Status: BUILT. Every mechanism, the status LEDs and the DS Game option working (2026-10). The DS exports sessions to PlotJuggler.
 
 The driver station, link, failsafe and mecanum drivetrain all run on the
 real robot. Bring-up step 1 (wheel directions) is done — the motor that
@@ -188,10 +188,11 @@ Do them in order; each depends on the one before.
       proportional and turning the right way, so `MOTOR_INVERTED`
       (all-`False`) holds on the new harness, and front right behaving on
       GP19 confirms the §16 diagnosis — the pin was the whole fault.
+- [x] **`MAG_HEADING_SIGN` and hard-iron calibration** on the new
+      harness - done, reported by the human (2026-10).
 - [ ] **Rest of the `docs/SETUP.md` §6b bring-up**, not yet recorded as
-      done on the new harness: `MAG_HEADING_SIGN`, hard-iron calibration
-      (the current `MAG_HARD_IRON` values are from the old harness), the
-      90° field-oriented check, and `MOTOR_MIN_DUTY` on 2S.
+      done on the new harness: the 90° field-oriented check and
+      `MOTOR_MIN_DUTY` on 2S.
 
 ### The rest of Phase 3, in the order chosen (2026-10b)
 
@@ -244,8 +245,8 @@ On the robot, still to do (`docs/SETUP.md` §6c):
       inverted).
 - [x] First round of cradle tuning in the real room
       (`CRADLE_DROP_FRACTION` 0.7, `CRADLE_DROP_MS` 100 ms).
-- [ ] Tune `UNJAM_*` speeds (starting values copied from the pickup
-      reverse - nobody chose them yet).
+- [x] `UNJAM_*` speeds tuned on the robot and working (the human,
+      2026-10).
 - [x] RSL rate: `RSL_ON_MS` / `RSL_OFF_MS` = 200 / 200, set on the robot
       and confirmed by the human as the correct timing (2026-10).
 
@@ -287,8 +288,11 @@ On the robot, still to do (`docs/SETUP.md` §6d):
       surprisingly good". Encoder direction, top of travel (47), homing
       angles, the latch (0.8 A for 750 ms), every pose, the handoff and
       the L2-L4 scoring routines tuned on the robot.
-- [ ] Confirm the INA226's shunt resistor value (`INA226_SHUNT_OHMS`, 0.1).
-- [ ] The L1 scoring routine (still the placeholder spit-out).
+- [x] INA226 shunt confirmed as **0.1 Ω** (`INA226_SHUNT_OHMS`, the human,
+      2026-10). It clips at 0.82 A, so every current threshold must stay
+      under that - `check_fractions()` warns at boot if one does not.
+- [x] The L1 scoring routine - a working routine, not the placeholder
+      (the human, 2026-10).
 - [x] **Changes from the first test (2026-10):** R1 held runs the
       gripper out in any state (`GRIPPER_EJECT_SPEED`); a "force
       CORAL_IN_GRIPPER" button; the D-pad rearranged (down = home, up =
@@ -359,8 +363,19 @@ the crucial software is now done, tested on the robot, and working").
       the human's plot as an overshoot pulled back to the target. The
       driver station's elevator plot now shows the target and the
       commanded speed.
-- [ ] Capture that plot when it happens again; if it is the overshoot,
-      `ELEVATOR_PROP_BAND_COUNTS` 4 -> 8 (and re-check the level poses).
+- [ ] Capture that plot when it happens again - now with **Export to
+      PlotJuggler** (below) rather than the scrolling plot; if it is the
+      overshoot, `ELEVATOR_PROP_BAND_COUNTS` 4 -> 8 (and re-check the
+      level poses).
+- [x] **Export to PlotJuggler (2026-10)** - asked for by the human because
+      the driver station's plots cannot be paused, zoomed or rearranged.
+      The driver station records the whole session (every telemetry
+      message, both logs, its own values) and writes the last 30 / 60 /
+      120 / 240 s or all of it as a CSV for PlotJuggler: every value,
+      including any added later, with robot samples on the Pico's own
+      clock. `ARCHITECTURE.md` §22; how to use it in `docs/SETUP.md` §6g;
+      host-tested in `tools/test_export.py`. Not yet run against the real
+      robot.
 
 ### Verified in host-side testing (Phase 3 so far)
 
@@ -471,10 +486,12 @@ Two rails, not one. Full detail in `docs/PROJECT_CONTEXT.md` § Power and
       The drivetrain is deliberately outside the shunt path, which is what
       makes a current threshold mean one thing. See `ARCHITECTURE.md` §14
       item 7 and `PROJECT_CONTEXT.md` § Power.
-- [ ] **Fit the right shunt resistor.** A stock 0.1Ω breakout saturates
-      at 0.82A, below the stall current the travel limits must see. Use
-      0.01Ω (8.2A full scale) or 0.02Ω, and set the calibration register
-      to match the part actually fitted.
+- [x] **Shunt resistor - decided: 0.1 Ω stays** (the human, 2026-10).
+      It saturates at 0.82 A, so the latch and homing thresholds live
+      under that (the latch is 0.8 A); a stall reads as a pinned 0.82 A,
+      which still trips them. `check_fractions()` warns if a threshold is
+      ever set past the clip. A 0.01 Ω or 0.02 Ω part remains the fix if
+      a threshold ever needs to be higher.
 - [ ] **Elevator servo speed changed with the rail.** Continuous-rotation
       servos turn faster on a higher supply, so any rigging or travel
       timing calibrated on 5V is wrong now.

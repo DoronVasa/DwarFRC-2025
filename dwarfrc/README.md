@@ -196,11 +196,14 @@ pc/                      # PySide6 driver station
   network/                 # link.py (control/telemetry), discovery.py (beacon)
   input/                    # controller.py, bindings.py, bindings.json,
                             # feedback.py (lightbar mirror, rumble)
+  recording/                # recorder.py (the whole session, compressed),
+                            # plotjuggler.py (the CSV export: columns, robot time)
   game/                     # the Game option: match.py (timeline), controller.py,
                             # sounds.py; the .wav files are in "Game Sounds/"
   ui/                        # enable_toggle, connection_status, telemetry_view (plots),
                              # state_view (state values, tabbed), log_view,
-                             # game_panel (the Game box)
+                             # game_panel (the Game box), export_dialog
+                             # (Export to PlotJuggler)
 ```
 
 ## Where things live, when you need to change something
@@ -235,6 +238,8 @@ pc/                      # PySide6 driver station
 | the match timings (countdown, auto, pause, teleop, endgame) | `pc/game/match.py`, top of the file |
 | a match sound | the .wav in `pc/Game Sounds/` (names in `pc/game/match.py` `SOUNDS`) |
 | field-oriented or robot-oriented at boot | `constants.FIELD_ORIENTED_DEFAULT` (False: robot-oriented) |
+| what Export to PlotJuggler writes | nothing, for a telemetry key - every key is exported. A driver-station value: `DriverStation._ds_sample()` in `pc/app.py`. The rules: `pc/recording/plotjuggler.py`, `ARCHITECTURE.md` §22 |
+| how far back the export offers, or the memory cap | `pc/recording/plotjuggler.py` `WINDOWS`, `pc/recording/recorder.py` `MAX_BYTES` |
 
 ## Conventions
 

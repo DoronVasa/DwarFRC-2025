@@ -691,6 +691,58 @@ The sounds are the .wav files in `pc/Game Sounds/`; the timings are at
 the top of `pc/game/match.py`. No sound? The log says why (no audio
 device, or a missing file) - the match runs regardless.
 
+## 6g. Looking at a session in PlotJuggler
+
+The driver station's plots scroll and cannot be paused or zoomed. For a
+real look - the elevator overshooting a level, a link blip, a handoff that
+went wrong - export the session and open it in
+[PlotJuggler](https://plotjuggler.io) (free; Windows installer on its
+GitHub releases page, `sudo snap install plotjuggler` on Linux).
+
+The driver station records from the moment it starts, so export *after*
+the thing happened - no need to arm anything first.
+
+1. Click **Export to PlotJuggler...** (above the plots).
+2. Choose how far back: the last 30, 60, 120 or 240 seconds, or the whole
+   session. Click **Export**. The robot keeps running while it writes;
+   Space and Enter still disable it from this window.
+3. **Open folder** shows the file in `pc/exports/`, named with the time and
+   the choice, e.g. `dwarfrc_2026-10-09_14-32-05_last60s.csv`.
+4. In PlotJuggler, load the file with its data **Load** button (the
+   exact menu differs between PlotJuggler versions). In the CSV dialog pick
+   **`time`** as the time column, OK. It remembers that choice.
+5. Drag values from the list on the left onto a plot. Right-click a plot to
+   split it; scroll to zoom, drag to pan; the cursor shows every value at
+   one moment.
+
+For the elevator's "drop after a level", one plot each:
+
+| Plot | Values |
+|---|---|
+| position | `elevator_pos`, `elevator_target` |
+| what the loop asks | `elevator_speed` |
+| what the servos draw | `elevator_current` |
+| what the robot was doing | `robot_state/code`, `elevator_mode/code`, `state/enabled` |
+
+A position above the target followed by a negative speed is the overshoot
+`ARCHITECTURE.md` §21 describes. Save the arrangement once as a
+PlotJuggler layout; next time load the new CSV and then the layout - the
+column names do not change between exports.
+
+What is in the file (`ARCHITECTURE.md` §22 has the rules): every telemetry
+value under its own name; text as `<name>/text` (read it at the cursor)
+and `<name>/code` (plot it as steps); `state/enabled` (the robot, after
+its failsafe) and `ds/enabled` (what the driver station asked for);
+`ds/...` for the driver station's own values, `ds/telemetry_delay_ms` for
+the link; and both logs as `log/robot/text`, `log/ds/text` with a plottable
+`.../level` (0 DEBUG, 1 INFO, 2 WARN, 3 ERROR) - plot it with the dots
+style to see where warnings fall.
+
+Robot values sit on the **Pico's** clock (each sample when it was taken,
+not when WiFi delivered it), so their spacing is exact even over a jittery
+hotspot. A value the firmware adds later is exported with no change to the
+driver station.
+
 ---
 
 ## 7. Troubleshooting

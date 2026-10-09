@@ -10,3 +10,6 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+
+# Export to PlotJuggler output
+pc/exports/

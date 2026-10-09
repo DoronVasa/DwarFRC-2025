@@ -8,8 +8,9 @@ The coral path (intake, straightinator, cradle), the state machine and the
 RSL run on the robot (§17), and so does the scoring end - elevator, arm,
 gripper, homing, the safety latch and the routines (§18) - and the RGB
 status LEDs with the controller's lightbar and rumble (§19). The driver
-station's Game option, a simulated FRC match, is written and host-tested
-but not yet run with the robot (§20). §14 lists what the rewire changed,
+station's Game option, a simulated FRC match, runs with the robot (§20).
+The driver station exports any stretch of a session to PlotJuggler
+(§22). §14 lists what the rewire changed,
 and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
@@ -1601,4 +1602,106 @@ pc/input/bindings.json       # dpad_right -> force_handoff
 pc/game/controller.py        # waits for the robot's game_preload_state
 pc/ui/game_panel.py          # "starts in ..." before Start
 pc/ui/telemetry_view.py      # elevator target + commanded speed
+```
+
+## 22. Export to PlotJuggler (driver station)
+
+Asked for by the human while chasing the elevator's drop after a level
+(§21): the driver station's plots scroll forever, are small, and cannot be
+paused, zoomed or rearranged, and values cannot be added or removed. So
+the driver station records the session and hands it to
+[PlotJuggler](https://plotjuggler.io), which does all of that.
+
+**Export to PlotJuggler...** (above the plots) opens a small window: *What
+do you want to export?* - the last 30, 60, 120 or 240 seconds, or the
+whole session. **Export** writes a CSV to `pc/exports/` (gitignored),
+named with the wall-clock time and the choice
+(`dwarfrc_2026-10-09_14-32-05_last60s.csv`); **Open folder** opens it.
+Using it: `docs/SETUP.md` §6g.
+
+### File format: CSV - decided
+
+| | CSV | MCAP | ULog / rosbag |
+|---|---|---|---|
+| PlotJuggler support | built-in "DataLoad CSV", every build, every OS | plugin (3.8+), not in every build | plugins for PX4 / ROS data |
+| driver station needs | nothing new | the `mcap` package | a ROS / PX4 writer |
+| different rates in one file | yes - an empty cell is skipped, not zero | yes | yes |
+| text (state names) | yes - loads as a string series | yes | awkward |
+| open elsewhere | Excel, pandas, a text editor | no | no |
+
+CSV wins on everything this project needs. Its costs: a bigger file than
+a binary log (an hour of telemetry is tens of MB, 60 s well under 1 MB),
+and choosing `time` as the time column when loading (PlotJuggler
+remembers it). The three loader behaviours the design leans on - empty
+cells skipped, a text column read as strings, the time column sorted -
+were checked against PlotJuggler's own `csv_parser.cpp`, and
+`tools/test_export.py` reads every exported file back with a port of that
+parser.
+
+### What is exported - everything, including what is added later
+
+Nothing is listed: a value is exported because it is in a message. Every
+telemetry key, nested or not, becomes a column named by its path
+(`elevator_pos`, `state/enabled`, `outputs/front_left`), so a key the
+firmware adds tomorrow is in tomorrow's export with no change here. The
+driver station's own values are one dict, `DriverStation._ds_sample()` in
+`pc/app.py`, exported as `ds/...`; a new driver-station value is one line
+there. The robot's log and the driver station's log are `log/robot/...`
+and `log/ds/...` (the line as text, the level as 0-3, so warnings can be
+plotted next to the elevator).
+
+Enabled is there twice, on purpose: `state/enabled` is the robot's
+effective state after its failsafe, `ds/enabled` is what the driver
+station asked for. The two disagree exactly when the link is the problem.
+
+Types: numbers as they are, bools as 1/0, None as an empty cell (a gap);
+text as `<path>/text` plus `<path>/code`, a number per distinct text so a
+state change plots as a step (codes in order of first appearance, stable
+for the whole driver-station session, `None` = 0); a list of names as one
+0/1 column per name (`commands_running/HomingCommand`); a list of numbers
+as one column per index (`status_led/rgb/0`). Left out deliberately:
+counters and ages that change every frame on the driver station (packets
+sent, beacon age) - they would defeat the change-only recording and the
+rows carry them anyway - and the raw controller axes, which the robot
+never sees; `ds/drive` is what the sticks became.
+
+### Time: the Pico's clock, on the driver station's axis
+
+`time` is seconds since the driver station started. A telemetry message
+is stamped with the Pico's `t_ms` when taken and arrives 15 to several
+hundred ms later, so plotting it at arrival would bunch and stretch the
+very shape being debugged. Each robot message is placed at
+`t_ms + offset`, where the offset comes from the least-delayed messages:
+the best one in every 30 s of robot time is an anchor, and the offset is
+a straight line between anchors. That follows the drift between the two
+crystals (tens of ppm) without ever kinking the spacing, which is the
+Pico's own to within 0.01 ms in the tests. A reboot restarts `t_ms` and
+starts a new set of anchors. `ds/telemetry_delay_ms` is each message's
+delay over the best case: the link's health on the same axis.
+
+### Memory, and the control loop
+
+Recording costs about 0.9 KB per telemetry message (compressed JSON; a
+parsed message would be ~10 KB) - ~32 MB an hour. The driver station's
+values are stored only when they change, plus the last tick before each
+change so a step exports as a step. Past 256 MB the oldest records go,
+and "whole session" then says how far back it reaches.
+
+The export reads the compressed records twice - once to find the
+columns, once to write - so its own memory stays flat (2 MB for ten
+minutes) instead of holding every row. It runs on a worker thread and its
+window is not modal: the 50 Hz
+control tick keeps running while a file is written, so exporting never
+starves the robot's link watchdog. Space and Enter still disable from the
+export window, and none of its buttons take keyboard focus.
+
+### Files
+
+```
+pc/recording/recorder.py     # records the session: telemetry, logs, DS values
+pc/recording/plotjuggler.py  # flatten, robot time, CSV - pure Python, no Qt
+pc/ui/export_dialog.py       # the window; the export on a worker thread
+pc/app.py                    # the button; _ds_sample(); recorder hooks
+pc/ui/log_view.py            # localMessage: DS log lines, before the level filter
+tools/test_export.py         # host tests, incl. a port of PlotJuggler's CSV reader
 ```

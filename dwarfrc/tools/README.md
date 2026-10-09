@@ -18,11 +18,16 @@ python3 tools/test_status.py   # status LEDs (what shows when, drawing, driver) 
 python3 tools/test_game.py     # the DS Game option: the match timeline and controller
                                # on a fake clock (a whole match also runs end to end
                                # against the simulated robot in test_elevator.py)
+python3 tools/test_export.py   # the DS's Export to PlotJuggler: every telemetry and DS
+                               # value has a column, robot time, the windows, the
+                               # recorder, and each file read back the way PlotJuggler
+                               # reads it (a port of its CSV parser)
 ```
 
 They run from any directory and exit non-zero on a failure. Needs Python 3
 only; the PC-side checks import `pc/input/bindings.py`, which has no Qt
-dependency.
+dependency; `test_export.py` imports `pc/recording/`, which has none
+either.
 
 Worth re-running after any change to the drivetrain maths, the speed
 matching, the axis conventions in `bindings.json` — and **after any edit
