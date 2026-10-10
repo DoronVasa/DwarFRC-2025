@@ -373,7 +373,7 @@ ELEVATOR_MAX_COUNTS = 47         # top of travel; targets clamp here. MEASURE IT
 # Closed loop, from the bench sketch: within TOLERANCE is "arrived", speed
 # ramps down over PROP_BAND, and never drops below MIN_DRIVE (stiction).
 ELEVATOR_TOLERANCE_COUNTS = 1
-ELEVATOR_PROP_BAND_COUNTS = 4
+ELEVATOR_PROP_BAND_COUNTS = 8
 ELEVATOR_MIN_DRIVE = 0.3
 ELEVATOR_MOVE_TIMEOUT_MS = 8000  # a routine step slower than this faults (bench: 8000)
 
@@ -385,7 +385,7 @@ ELEVATOR_MOVE_TIMEOUT_MS = 8000  # a routine step slower than this faults (bench
 # Runs on every enable, after every scoring routine, and on the home
 # button (D-pad down), and as any routine step written Step(elevator=HOME).
 # Starting values from the bench sketch; re-tune on 2S with the current plot.
-HOMING_SPEED = 0.75
+HOMING_SPEED = 1
 HOMING_ARM_ANGLE = 180            # arm while homing, robot EMPTY
 HOMING_ARM_ANGLE_WITH_CORAL = 90 # arm while homing, coral possibly held
 HOMING_CURRENT_A = 0.7
@@ -425,7 +425,7 @@ ARM_SETTLE_MS = 150
 # Roller on GRIPPER TB6612 channel A. Speeds in routines are SIGNED: +
 # pulls a coral in, - pushes it out. In a coral-holding pose it runs at
 # GRIPPER_HOLD_SPEED (0 = off).
-GRIPPER_HOLD_SPEED = 0.2
+GRIPPER_HOLD_SPEED = 0.0
 # R1 held: the gripper runs OUT at this speed (0..1) in any state, on top of
 # whatever the scoring end is doing - for a coral the state machine does not
 # know is there. Nothing else changes: not the state, not the elevator.
@@ -435,7 +435,7 @@ GRIPPER_EJECT_SPEED = 1.0
 # Cradle flags a coral -> the pickup reverse runs -> HANDOFF_DELAY_MS after
 # the flag, the handoff routine starts (pico/routines.py). 0 = at once,
 # overlapping the reverse. Default: just after PICKUP_REVERSE_MS.
-HANDOFF_DELAY_MS = 300
+HANDOFF_DELAY_MS = 0
 
 # --------------------------------------------------------------- game
 # The driver station's Game option starts every match with a preloaded

@@ -33,12 +33,12 @@ from commands.routine import HOME, Pose, Routine, Step
 # ----------------------------------------------------------------- poses
 # Values from the human's spec where given; PLACEHOLDER = tune on the robot.
 POSES = {
-    "EMPTY":            Pose(elevator=7,  arm=180),
+    "EMPTY":            Pose(elevator=3,  arm=180),
     "CORAL_IN_GRIPPER": Pose(elevator=6,  arm=85),
     "L1":               Pose(elevator=12, arm=80),     
-    "L2":               Pose(elevator=4, arm=30),     
-    "L3":               Pose(elevator=20, arm=30),
-    "L4":               Pose(elevator=46, arm=20),  
+    "L2":               Pose(elevator=5, arm=25),     
+    "L3":               Pose(elevator=20, arm=25),
+    "L4":               Pose(elevator=46, arm=15),  
 }
 
 # Speed of a plain pose-to-pose move (0..1).
@@ -50,10 +50,8 @@ POSE_ARM_SPEED = 1.0
 # HANDOFF_DELAY_MS after the cradle flags it; ends in the CORAL_IN_GRIPPER
 # pose. From the human's spec.
 HANDOFF = Routine("handoff", [
-    Step(elevator=7, elevator_speed=1.0, arm=180, arm_speed=1.0, gripper=1.0),
     Step(elevator=HOME, arm=180, arm_speed=1.0, gripper=1.0),   # bottom + re-zero
-    Step(gripper=1.0, time_ms=200),
-    Step(elevator=2, elevator_speed=1.0, arm=180, arm_speed=1.0, gripper=0.5),
+    Step(elevator=2, elevator_speed=1.0, arm=180, arm_speed=1.0, gripper=1),
     Step(elevator=6,  elevator_speed=0.8, arm=90, arm_speed=0.6, gripper=0.8),
 ])
 
@@ -76,7 +74,7 @@ SCORE = {
     Step(gripper=0.0),
     ]),
     "L4": Routine("score L4", [
-    Step(elevator=44, elevator_speed=0.5, arm=35, arm_speed=0.6),
+    Step(elevator=44, elevator_speed=0.5, arm=30, arm_speed=0.6),
     Step(gripper=-1.0, time_ms=400),
     Step(arm=90, arm_speed=1.0, time_ms=200),
     Step(gripper=0.0),
