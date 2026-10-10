@@ -1591,6 +1591,11 @@ speed is this overshoot. The proposed fix is tuning, not code:
 then sit lower than wanted, raise those poses by a count or two - they may
 have been judged against the overshoot.
 
+**Resolved (2026-10, the human):** the elevator was oscillating around the
+setpoint; `ELEVATOR_PROP_BAND_COUNTS` 4 -> 8 fixed it, as proposed. The
+poses were retuned afterwards along with the handoff (shorter routine,
+`HANDOFF_DELAY_MS` 0) - see `ROADMAP.md`.
+
 ### Files changed
 
 ```

@@ -363,10 +363,12 @@ the crucial software is now done, tested on the robot, and working").
       the human's plot as an overshoot pulled back to the target. The
       driver station's elevator plot now shows the target and the
       commanded speed.
-- [ ] Capture that plot when it happens again - now with **Export to
-      PlotJuggler** (below) rather than the scrolling plot; if it is the
-      overshoot, `ELEVATOR_PROP_BAND_COUNTS` 4 -> 8 (and re-check the
-      level poses).
+- [x] **Fixed (2026-10, the human):** the elevator was oscillating
+      around its setpoint. `ELEVATOR_PROP_BAND_COUNTS` 4 -> 8 cured it.
+      With the robot working well, the human then retuned for speed:
+      `HOMING_SPEED` 1.0, `GRIPPER_HOLD_SPEED` 0, `HANDOFF_DELAY_MS` 0, a
+      shorter handoff routine and new EMPTY / L2-L4 poses
+      (`pico/routines.py`).
 - [x] **Export to PlotJuggler (2026-10)** - asked for by the human because
       the driver station's plots cannot be paused, zoomed or rearranged.
       The driver station records the whole session (every telemetry
