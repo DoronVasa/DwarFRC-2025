@@ -379,6 +379,18 @@ the crucial software is now done, tested on the robot, and working").
       host-tested in `tools/test_export.py`. Not yet run against the real
       robot.
 
+**Battery warnings (2026-10)** - asked for ahead of the switch from the
+lab supply to 2S LiPo packs. `ARCHITECTURE.md` §23; `docs/SETUP.md` §6h.
+
+- [x] Volts per cell and pack in a Battery box; orange LOW (3.50 V/cell),
+      flashing red CRITICAL (3.30) with `Battery Voltage Alarm.mp3`, green
+      storage text (3.75-3.90, resting). Judged on the highest reading of
+      5 s, so a motor spike never alarms; warnings latch until another
+      pack. Never disables the robot. Host-tested in
+      `tools/test_battery.py`.
+- [ ] First run on a real pack: check the thresholds against the pack's
+      datasheet, and that the LOW-to-CRITICAL time is about a minute.
+
 ### Verified in host-side testing (Phase 3 so far)
 
 **Step 1 (`tools/test_coral.py`).** The RSL pattern and its

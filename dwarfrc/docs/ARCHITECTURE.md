@@ -1710,3 +1710,53 @@ pc/app.py                    # the button; _ds_sample(); recorder hooks
 pc/ui/log_view.py            # localMessage: DS log lines, before the level filter
 tools/test_export.py         # host tests, incl. a port of PlotJuggler's CSV reader
 ```
+
+## 23. Battery warnings (driver station)
+
+Asked for by the human ahead of switching from the lab supply to 2S LiPo
+packs (2026-10). The driver station judges the pack from telemetry's
+`battery_v` (the INA226's VBUS, which taps the pack directly) and shows a
+**Battery** box under the enable button. `pc/battery.py` is the logic,
+pure and host-tested (`tools/test_battery.py`); `pc/ui/battery_view.py`
+draws it. No firmware change.
+
+**It never disables the robot, at any voltage** - the human's rule. The
+driver decides when to stop; the test suite checks that nothing in the
+battery path touches the enable switch.
+
+| Level | Per cell (pack) | Shows |
+|---|---|---|
+| OK | above 3.50 V (7.00 V) | the voltage |
+| LOW | under 3.50 V (7.00 V) | orange banner: finish up, about a minute left |
+| CRITICAL | under 3.30 V (6.60 V) | flashing red banner + `Battery Voltage Alarm.mp3`, looped |
+| storage | 3.75-3.90 V (7.50-7.80 V), resting | green: safe to store for weeks |
+
+The box always shows volts per cell (pack / 2 - the robot cannot see the
+balance lead, so a weak cell hides in the average) and the pack voltage.
+
+Why these numbers: a LiPo is flat through most of its charge, then falls
+off a cliff below ~3.5 V/cell, and is damaged below ~3.0. This robot draws
+0.2 A idle and 2 A at most, so it sags only ~0.1 V on the pack, and the
+thresholds are set for that light load. 3.30 leaves margin over 3.0 for a
+reading that sags again when the robot moves. The storage band is where
+chargers' storage mode aims (3.80-3.85). They are constants at the top of
+`pc/battery.py`; the pack's datasheet wins.
+
+**Current spikes.** A level is judged on the *highest* reading of the
+last 5 s, not the latest. A dip is downward, so it never moves the
+highest reading: only a pack that stayed low for the whole window counts.
+Nothing is judged until a full window has arrived after (re)connecting.
+
+**Latch.** LOW and CRITICAL stay until the reading reaches 3.75 V/cell (a
+charged pack) or the link is lost for 2 s (robot off; judged afresh after
+reconnecting). Without it, a stopped LiPo bouncing back 0.1-0.15 V/cell
+would clear the warning and bring it back on the next move. The alarm
+loops until then - including while disabled, since the idle 0.2 A still
+drains the pack. Unplugging the battery stops it.
+
+**Storage** needs the pack resting: the robot disabled for 10 s, so only
+the idle draw is on it. In the band while enabled (or disabled less than
+10 s) the box says to stay disabled and check.
+
+The level, the judged voltage, storage and resting are exported to
+PlotJuggler as `ds/battery/...` (§22).

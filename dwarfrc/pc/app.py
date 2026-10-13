@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget
 )
 
+import battery
 import protocol
 from input.bindings import Bindings
 from input.controller import ControllerReader
@@ -36,6 +37,7 @@ from network.discovery import Discovery
 from network.link import Link
 from recording.recorder import Recorder
 from ui.connection_status import ConnectionStatus
+from ui.battery_view import BatteryView
 from ui.enable_toggle import EnableToggle
 from ui.export_dialog import ExportDialog
 from ui.game_panel import GamePanel
@@ -83,12 +85,22 @@ class DriverStation(QMainWindow):
             lambda level, text: self.recorder.ds_log(level, text, protocol.pc_now_ms()))
         self.export_dialog = ExportDialog(
             self.recorder, log=self.log_view.append_local, parent=self)
+        sounds_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                  "Game Sounds")
         # The Game option: a simulated FRC match (game/).
         self.game = GameController(
             self.enable_toggle,
-            Sounds(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                "Game Sounds"), log=self.log_view.append_local),
+            Sounds(sounds_dir, log=self.log_view.append_local),
             log=self.log_view.append_local)
+        # The pack's state (battery.py). Warns and sounds the alarm; never
+        # disables the robot.
+        self.battery = battery.BatteryMonitor()
+        self.battery_view = BatteryView()
+        self.battery_sounds = Sounds(sounds_dir, log=self.log_view.append_local,
+                                     names={"alarm": battery.ALARM_SOUND})
+        self.battery_sounds.load()
+        self._alarm_on = False
+        self._battery_level = None
         self.game_panel = GamePanel(self.game, _local_ms)
         self._update_home_hint()
 
@@ -108,6 +120,7 @@ class DriverStation(QMainWindow):
         # log, with a draggable divider between them.
         left = QVBoxLayout()
         left.addWidget(self.enable_toggle)
+        left.addWidget(self.battery_view)
         left.addWidget(self.game_panel)
         left.addWidget(self.status)
         left.addWidget(self.state_view, 1)
@@ -228,6 +241,8 @@ class DriverStation(QMainWindow):
 
     def _on_telemetry(self, msg):
         self.recorder.telemetry(msg, protocol.pc_now_ms())
+        self.battery.update(protocol.pc_now_ms(), msg.get("battery_v"),
+                            msg.get("state", {}).get("enabled"))
         self.telemetry_view.apply(msg)
         self.state_view.apply(msg)
         self.feedback.on_telemetry(msg, _local_ms())
@@ -273,6 +288,7 @@ class DriverStation(QMainWindow):
         now = _local_ms()
         pressed = list(pressed) + self.game.tick(now)
         self.game_panel.refresh(now)
+        self._battery_tick(protocol.pc_now_ms())
 
         enabled = self.enable_toggle.is_enabled()
         if not enabled:
@@ -287,6 +303,29 @@ class DriverStation(QMainWindow):
         self.status.set_counters(
             self.link.sent_count, self.link.telemetry_count,
             self.link.send_errors)
+
+    def _battery_tick(self, now):
+        """Warnings and the alarm. Deliberately nothing else: the robot is
+        never disabled for a low battery (the human's rule)."""
+        self.battery.tick(now)
+        self.battery_view.refresh(self.battery, now)
+        alarm = self.battery.alarm()
+        if alarm != self._alarm_on:
+            self._alarm_on = alarm
+            if alarm:
+                self.battery_sounds.play("alarm", loops=-1)
+                self.log_view.append_local(
+                    "ERROR", "battery CRITICAL: %.2f V/cell - stop now"
+                    % (self.battery.judged_v / battery.CELLS))
+            else:
+                self.battery_sounds.stop("alarm")
+        level = self.battery.level
+        if level != self._battery_level:
+            if level == battery.LOW:
+                self.log_view.append_local(
+                    "WARN", "battery LOW: %.2f V/cell - about a minute left"
+                    % (self.battery.judged_v / battery.CELLS))
+            self._battery_level = level
 
     def _ds_sample(self, enabled, vx, vy, omega, held, controller_ok, now):
         """The driver station's own values, recorded every tick (only
@@ -313,6 +352,7 @@ class DriverStation(QMainWindow):
             "send_errors": self.link.send_errors,
             "game": {"phase": self.game.match.phase, "clock_s": left,
                      "endgame": endgame},
+            "battery": self.battery.snapshot(protocol.pc_now_ms()),
         }
 
     # -------------------------------------------------------------- close
@@ -323,6 +363,7 @@ class DriverStation(QMainWindow):
         self.enable_toggle.force_disable("app closing")
         for _ in range(3):
             self.link.send_control(False, 0, 0, 0, [], [], [])
+        self.battery_sounds.stop("alarm")
         self.controller.close()
         super().closeEvent(event)
 
