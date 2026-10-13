@@ -52,7 +52,7 @@ POSE_ARM_SPEED = 1.0
 HANDOFF = Routine("handoff", [
     Step(elevator=HOME, arm=180, arm_speed=1.0, gripper=1.0),   # bottom + re-zero
     Step(elevator=2, elevator_speed=1.0, arm=180, arm_speed=1.0, gripper=1),
-    Step(elevator=6,  elevator_speed=0.8, arm=90, arm_speed=0.6, gripper=0.8),
+    Step(elevator=6,  elevator_speed=1, arm=90, arm_speed=0.6, gripper=0.8),
 ])
 
 # ---------------------------------------------------------------- scoring
