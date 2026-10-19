@@ -19,6 +19,7 @@ import protocol
 class Link(QObject):
     telemetryReceived = Signal(dict)
     logReceived = Signal(dict)
+    traceReceived = Signal(dict)          # latency diagnostics, recorded only
     linkStateChanged = Signal(bool)       # True = telemetry flowing
 
     def __init__(self, parent=None):
@@ -29,6 +30,7 @@ class Link(QObject):
         self.last_telemetry_ms = None
         self.telemetry_count = 0
         self.log_count = 0
+        self.trace_count = 0
         self.sent_count = 0
         self.send_errors = 0
 
@@ -88,6 +90,9 @@ class Link(QObject):
                 elif kind == protocol.MSG_LOG:
                     self.log_count += 1
                     self.logReceived.emit(msg)
+                elif kind == protocol.MSG_TRACE:
+                    self.trace_count += 1
+                    self.traceReceived.emit(msg)
 
     def _check_link(self):
         if self.last_telemetry_ms is None:

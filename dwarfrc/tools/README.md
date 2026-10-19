@@ -20,6 +20,8 @@ python3 tools/test_game.py     # the DS Game option: the match timeline and cont
                                # against the simulated robot in test_elevator.py)
 python3 tools/test_battery.py  # the DS battery warnings: levels, spikes ignored, a whole
                                # discharge, the latch, storage, never disabling
+python3 tools/test_latency.py  # latency traces: the robot's receive/tick rows and trace
+                               # message, and an export checked against known clocks
 python3 tools/test_export.py   # the DS's Export to PlotJuggler: every telemetry and DS
                                # value has a column, robot time, the windows, the
                                # recorder, and each file read back the way PlotJuggler

@@ -391,6 +391,20 @@ lab supply to 2S LiPo packs. `ARCHITECTURE.md` §23; `docs/SETUP.md` §6h.
 - [ ] First run on a real pack: check the thresholds against the pack's
       datasheet, and that the LOW-to-CRITICAL time is about a minute.
 
+**Latency diagnostics (2026-10)** - input lag has become bad enough to
+make precise scoring hard; a dedicated session will chase it. This step
+only makes sure the data is there. `ARCHITECTURE.md` §24.
+
+- [x] Robot: a row per control tick and per control frame received, sent
+      as a separate `trace` message (one packet); telemetry size/cost,
+      log queue, WiFi power-save mode. DS: a row per tick (timer rate,
+      tick cost, controller poll, time spent drawing, raw sticks).
+      Export: 50 Hz rows, real one-way delays both ways (NTP-style
+      offset), `input_age_ms`. Host-tested in `tools/test_latency.py`.
+- [ ] Record a session on the robot showing the lag, and hand the export
+      to the lag session.
+- [ ] Find and fix the lag (§24 lists suspects, unverified).
+
 ### Verified in host-side testing (Phase 3 so far)
 
 **Step 1 (`tools/test_coral.py`).** The RSL pattern and its

@@ -16,6 +16,18 @@ _last = time.ticks_ms()
 _elapsed = 0
 
 
+def ticks_us():
+    """A raw microsecond tick, for timing a short span with us_since().
+    Wraps like ticks_ms, so it never goes on the wire itself."""
+    return time.ticks_us()
+
+
+def us_since(start):
+    """Microseconds since a ticks_us() reading - for durations well under
+    the wrap period (minutes), such as one control tick."""
+    return time.ticks_diff(time.ticks_us(), start)
+
+
 def now_ms():
     global _last, _elapsed
     t = time.ticks_ms()

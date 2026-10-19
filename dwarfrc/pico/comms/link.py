@@ -48,7 +48,15 @@ class Link:
         self.connected = False
         self.beacon_seq = 0
         self.tx_errors = 0
+        self.last_tx_bytes = 0
         self._connect_attempts = 0
+        # Latency diagnostics (constants TRACE_*): one row per control
+        # frame read, and how evenly this task got to run.
+        self.rx_trace = []
+        self.rx_trace_dropped = 0
+        self.rx_poll_gap_max_ms = 0
+        self.rx_burst_max = 0
+        self._last_poll_ms = None
 
     # ------------------------------------------------------------- wifi
     def _log(self, level, msg):
@@ -153,6 +161,12 @@ class Link:
             if self.sock is None:
                 await asyncio.sleep_ms(50)
                 continue
+            t_poll = now_ms()
+            if self._last_poll_ms is not None:
+                gap = t_poll - self._last_poll_ms
+                if gap > self.rx_poll_gap_max_ms:
+                    self.rx_poll_gap_max_ms = gap
+            self._last_poll_ms = t_poll
             drained = 0
             while drained < 16:  # bound the drain so one burst can't starve the loop
                 try:
@@ -172,15 +186,56 @@ class Link:
                         continue
                     # The PC's telemetry address is learned from the source
                     # of its control frames - no PC-side beacon needed.
-                    self.state.apply(ctl, t, (addr[0], constants.TELEMETRY_PORT))
+                    accepted = self.state.apply(ctl, t, (addr[0], constants.TELEMETRY_PORT))
+                    self._trace_rx(t, ctl, accepted, drained)
+            if drained > self.rx_burst_max:
+                self.rx_burst_max = drained
             await asyncio.sleep_ms(constants.RX_POLL_MS)
+
+    # ------------------------------------------------------ diagnostics
+    RX_COLS = ("t_ms", "seq", "pc_t_ms", "accepted", "burst_n")
+
+    def _trace_rx(self, t, ctl, accepted, n):
+        """One row per control frame read: when, which, the PC's send time,
+        whether it was used, and its place in this drain (2+ = it queued
+        behind another - it waited for this task)."""
+        if not constants.TRACE_ENABLED:
+            return
+        if len(self.rx_trace) >= constants.TRACE_RX_ROWS:
+            self.rx_trace.pop(0)
+            self.rx_trace_dropped += 1
+        self.rx_trace.append([t, ctl["seq"], int(ctl["pc_t_ms"]), 1 if accepted else 0, n])
+
+    def wifi_pm(self):
+        try:
+            return self.wlan.config("pm")
+        except Exception:
+            return None
+
+    def diagnostics(self):
+        """Receive-side timing since the last trace message; resets as it
+        reads."""
+        data = {
+            "rx_poll_gap_max_ms": self.rx_poll_gap_max_ms,
+            "rx_burst_max": self.rx_burst_max,
+            "rx_dropped": self.rx_trace_dropped,
+            "wifi_pm": self.wifi_pm(),
+            "wifi_rssi": self.rssi(),
+            "rx": {"cols": self.RX_COLS, "rows": self.rx_trace},
+        }
+        self.rx_trace = []
+        self.rx_poll_gap_max_ms = 0
+        self.rx_burst_max = 0
+        return data
 
     # ------------------------------------------------------------ send
     def _sendto(self, msg, addr):
         if self.sock is None or addr is None:
             return False
         try:
-            self.sock.sendto(protocol.encode(msg), addr)
+            data = protocol.encode(msg)
+            self.sock.sendto(data, addr)
+            self.last_tx_bytes = len(data)
             return True
         except Exception:
             self.tx_errors += 1

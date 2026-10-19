@@ -16,6 +16,7 @@ world underneath it.
 """
 
 import os
+import platform
 import sys
 import time
 
@@ -100,6 +101,11 @@ class DriverStation(QMainWindow):
                                      names={"alarm": battery.ALARM_SOUND})
         self.battery_sounds.load()
         self._alarm_on = False
+        # The driver station's own latency trace (ARCHITECTURE.md section
+        # 24): one row per tick, recorded in batches of TRACE_BATCH.
+        self._trace_rows = []
+        self._last_tick_ms = None
+        self._handler_ms = 0.0        # time in telemetry/log/trace handlers since the last tick
         self._battery_level = None
         self.game_panel = GamePanel(self.game, _local_ms)
         self._update_home_hint()
@@ -186,9 +192,22 @@ class DriverStation(QMainWindow):
                 if a == "home_elevator"]
         self.state_view.set_home_button(home[0] if home else None)
 
+    def _timed(self, handler):
+        """Wrap an inbound handler so its run time is counted against the
+        next tick: plotting that holds the event loop delays the 50 Hz
+        control frame, and that delay is input lag."""
+        def run(msg):
+            start = protocol.pc_now_ms_precise()
+            try:
+                handler(msg)
+            finally:
+                self._handler_ms += protocol.pc_now_ms_precise() - start
+        return run
+
     def _wire(self):
-        self.link.telemetryReceived.connect(self._on_telemetry)
-        self.link.logReceived.connect(self._on_log)
+        self.link.telemetryReceived.connect(self._timed(self._on_telemetry))
+        self.link.logReceived.connect(self._timed(self._on_log))
+        self.link.traceReceived.connect(self._timed(self._on_trace))
         self.link.linkStateChanged.connect(self._on_link_state)
         self.discovery.picoAddressChanged.connect(self._on_address)
         self.discovery.beaconAgeChanged.connect(self._on_beacon_age)
@@ -249,6 +268,10 @@ class DriverStation(QMainWindow):
         self.game.on_telemetry(msg)
         self.status.set_rssi(msg.get("state", {}).get("wifi_rssi"))
 
+    def _on_trace(self, msg):
+        """The robot's latency trace: recorded for the export, shown nowhere."""
+        self.recorder.robot_trace(msg, protocol.pc_now_ms())
+
     def _on_log(self, msg):
         self.recorder.robot_log(msg, protocol.pc_now_ms())
         self.log_view.append(
@@ -263,8 +286,15 @@ class DriverStation(QMainWindow):
             "WARN" if error else "INFO", error or "bindings reloaded")
 
     # --------------------------------------------------------------- tick
+    TRACE_COLS = ("ds_ms", "interval_ms", "dur_ms", "poll_ms", "handler_ms",
+                  "seq", "sent", "enabled", "left_x", "left_y", "right_x",
+                  "right_y", "l2", "r2", "vx", "vy", "omega")
+    TRACE_BATCH = 10
+
     def tick(self):
+        tick_start = protocol.pc_now_ms_precise()
         snapshot = self.controller.poll()
+        poll_ms = protocol.pc_now_ms_precise() - tick_start
         self.feedback.tick(_local_ms())
         self.enable_toggle.set_controller_ok(snapshot.connected)
         self.status.set_controller(
@@ -294,7 +324,8 @@ class DriverStation(QMainWindow):
         if not enabled:
             vx = vy = omega = 0.0
 
-        self.link.send_control(enabled, vx, vy, omega, held, pressed, released)
+        sent = self.link.send_control(enabled, vx, vy, omega, held, pressed, released)
+        self._trace_tick(tick_start, poll_ms, sent, enabled, snapshot, vx, vy, omega)
         self.recorder.ds(self._ds_sample(
             enabled, vx, vy, omega, held, snapshot.connected, now),
             protocol.pc_now_ms())
@@ -303,6 +334,27 @@ class DriverStation(QMainWindow):
         self.status.set_counters(
             self.link.sent_count, self.link.telemetry_count,
             self.link.send_errors)
+
+    def _trace_tick(self, start, poll_ms, sent, enabled, snapshot, vx, vy, omega):
+        """One row of the driver station's trace: when this tick ran, the
+        gap since the last (the 50 Hz timer's real rate), how long it took
+        up to the send, the controller poll's share, time the event loop
+        spent in handlers since the last tick, the frame sent, the raw
+        sticks and what they became."""
+        interval = None if self._last_tick_ms is None else start - self._last_tick_ms
+        self._last_tick_ms = start
+        axes = snapshot.axes
+        r = lambda v: round(v, 3)
+        self._trace_rows.append(
+            [r(start), None if interval is None else r(interval),
+             r(protocol.pc_now_ms_precise() - start), r(poll_ms), r(self._handler_ms),
+             self.link.seq, 1 if sent else 0, 1 if enabled else 0]
+            + [r(axes.get(a, 0.0)) for a in ("left_x", "left_y", "right_x", "right_y", "l2", "r2")]
+            + [r(vx), r(vy), r(omega)])
+        self._handler_ms = 0.0
+        if len(self._trace_rows) >= self.TRACE_BATCH:
+            self.recorder.ds_trace(self._trace_rows, self.TRACE_COLS, protocol.pc_now_ms())
+            self._trace_rows = []
 
     def _battery_tick(self, now):
         """Warnings and the alarm. Deliberately nothing else: the robot is
@@ -353,6 +405,10 @@ class DriverStation(QMainWindow):
             "game": {"phase": self.game.match.phase, "clock_s": left,
                      "endgame": endgame},
             "battery": self.battery.snapshot(protocol.pc_now_ms()),
+            # Fixed for the session; there so an export says where it ran.
+            "host": platform.platform(),
+            "timer": self.tick_timer.timerType().name,
+            "control_period_ms": protocol.CONTROL_PERIOD_MS,
         }
 
     # -------------------------------------------------------------- close

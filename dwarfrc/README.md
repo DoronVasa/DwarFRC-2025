@@ -241,6 +241,7 @@ pc/                      # PySide6 driver station
 | field-oriented or robot-oriented at boot | `constants.FIELD_ORIENTED_DEFAULT` (False: robot-oriented) |
 | what Export to PlotJuggler writes | nothing, for a telemetry key - every key is exported. A driver-station value: `DriverStation._ds_sample()` in `pc/app.py`. The rules: `pc/recording/plotjuggler.py`, `ARCHITECTURE.md` §22 |
 | battery warning / alarm / storage thresholds, how long a dip is ignored | top of `pc/battery.py` (`ARCHITECTURE.md` §23) |
+| what the latency trace records | robot: `main.Robot.TICK_COLS`, `comms/link.py` `RX_COLS`; DS: `DriverStation.TRACE_COLS`; on/off and caps: `constants.TRACE_*` (`ARCHITECTURE.md` §24) |
 | how far back the export offers, or the memory cap | `pc/recording/plotjuggler.py` `WINDOWS`, `pc/recording/recorder.py` `MAX_BYTES` |
 
 ## Conventions

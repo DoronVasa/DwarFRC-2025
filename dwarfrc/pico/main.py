@@ -25,7 +25,7 @@ import machine
 import sys
 
 import constants
-from clock import now_ms
+from clock import now_ms, ticks_us, us_since
 from comms.link import Link
 from comms.watchdog import LinkWatchdog
 from command_based import scheduler as scheduler_module
@@ -63,6 +63,8 @@ class Robot:
         self._loop_count = 0
         self._loop_window_start = now_ms()
         self._loop_overruns = 0
+        self.tick_trace = []          # latency diagnostics, see _trace_tick
+        self.tick_trace_dropped = 0
 
         self._register_telemetry()
 
@@ -97,6 +99,8 @@ class Robot:
             "battery_v": self.read_battery(),
             "wdt_trips": self.watchdog.trip_count,
         })
+        t.add_trace_provider(self.link.diagnostics)
+        t.add_trace_provider(self._trace_values)
         t.add_provider(self.container.telemetry_data)
         t.add_provider(self.scheduler.telemetry)
 
@@ -210,10 +214,54 @@ class Robot:
             self._loop_count = 0
             self._loop_window_start = t
 
+    # ---------------------------------------------------- diagnostics
+    TICK_COLS = ("t_ms", "late_ms", "dur_us", "seq", "pc_t_ms", "age_ms",
+                 "enabled", "vx", "vy", "omega", "duty_fl", "duty_fr",
+                 "duty_bl", "duty_br", "elevator_pos", "elevator_speed",
+                 "arm_angle")
+
+    def _trace_tick(self, start_ms, late_ms, dur_us):
+        """One row per control tick: when it ran, how late, how long, which
+        control frame it acted on (seq, and the PC's send time of it) and
+        what it commanded. Never raises into the loop."""
+        if not constants.TRACE_ENABLED:
+            return
+        try:
+            c = self.container
+            duty = [0.0] * 4
+            dt = c.drivetrain
+            if dt is not None and dt.motors:
+                duty = [round(dt.motors[w].duty(), 3) for w in
+                        ("front_left", "front_right", "back_left", "back_right")]
+            el, arm = c.elevator, c.arm
+            row = [start_ms, late_ms, dur_us, self.state.seq,
+                   None if self.state.pc_t_ms is None else int(self.state.pc_t_ms),
+                   self.state.age_ms(start_ms), 1 if self.enabled else 0,
+                   round(self.state.vx, 3), round(self.state.vy, 3),
+                   round(self.state.omega, 3)] + duty + [
+                   el.position() if el is not None else None,
+                   round(el.speed, 2) if el is not None else None,
+                   None if arm is None or arm.angle is None else round(arm.angle, 1)]
+        except Exception:
+            return
+        if len(self.tick_trace) >= constants.TRACE_TICK_ROWS:
+            self.tick_trace.pop(0)
+            self.tick_trace_dropped += 1
+        self.tick_trace.append(row)
+
+    def _trace_values(self):
+        data = {"tick_dropped": self.tick_trace_dropped,
+                "tick": {"cols": self.TICK_COLS, "rows": self.tick_trace}}
+        self.tick_trace = []
+        return data
+
     async def task_control(self):
         period = constants.CONTROL_LOOP_PERIOD_MS
         next_tick = now_ms()
         while True:
+            start_ms = now_ms()
+            late_ms = start_ms - next_tick     # how long other tasks held the loop
+            start_us = ticks_us()
             try:
                 self.control_tick()
             except Exception as e:
@@ -225,6 +273,7 @@ class Robot:
 
             if self.wdt:
                 self.wdt.feed()
+            self._trace_tick(start_ms, late_ms, us_since(start_us))
 
             next_tick += period
             sleep = next_tick - now_ms()

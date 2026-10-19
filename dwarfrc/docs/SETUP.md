@@ -738,6 +738,14 @@ the link; and both logs as `log/robot/text`, `log/ds/text` with a plottable
 `.../level` (0 DEBUG, 1 INFO, 2 WARN, 3 ERROR) - plot it with the dots
 style to see where warnings fall.
 
+For **input lag** (`ARCHITECTURE.md` §24 lists every column): plot
+`trace/tick/input_age_ms` (how old the command was when the robot acted
+on it), `trace/rx/uplink_ms` and `ds/telemetry_delay_ms` (WiFi each way),
+`trace/tick/late_ms` and `trace/tick/dur_us` (the robot's loop),
+`ds/tick/interval_ms` and `ds/tick/handler_ms` (the driver station's), and
+`ds/tick/left_x` against `trace/tick/duty_fl` to see a stick move reach a
+wheel. These are 50 Hz rows; plot them with the dots style.
+
 Robot values sit on the **Pico's** clock (each sample when it was taken,
 not when WiFi delivered it), so their spacing is exact even over a jittery
 hotspot. A value the firmware adds later is exported with no change to the

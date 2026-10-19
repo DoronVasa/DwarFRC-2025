@@ -20,6 +20,7 @@ MSG_CONTROL = "control"
 MSG_TELEMETRY = "telemetry"
 MSG_LOG = "log"
 MSG_BEACON = "beacon"
+MSG_TRACE = "trace"
 
 
 def encode(msg):
@@ -125,6 +126,15 @@ def make_telemetry(seq, t_ms, state, values):
         "t_ms": t_ms,
         "state": state,
     }
+    msg.update(values)
+    return msg
+
+
+def make_trace(seq, t_ms, values):
+    """Latency diagnostics, sent right after each telemetry message as its
+    own datagram: telemetry is already over one packet (fragmented), and
+    the traces would make it three. See ARCHITECTURE.md section 24."""
+    msg = {"type": MSG_TRACE, "seq": seq, "t_ms": t_ms}
     msg.update(values)
     return msg
 
