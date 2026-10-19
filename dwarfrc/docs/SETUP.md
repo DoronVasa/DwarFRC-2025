@@ -738,10 +738,43 @@ the link; and both logs as `log/robot/text`, `log/ds/text` with a plottable
 `.../level` (0 DEBUG, 1 INFO, 2 WARN, 3 ERROR) - plot it with the dots
 style to see where warnings fall.
 
+For **input lag** (`ARCHITECTURE.md` §24 lists every column): plot
+`trace/tick/input_age_ms` (how old the command was when the robot acted
+on it), `trace/rx/uplink_ms` and `ds/telemetry_delay_ms` (WiFi each way),
+`trace/tick/late_ms` and `trace/tick/dur_us` (the robot's loop),
+`ds/tick/interval_ms` and `ds/tick/handler_ms` (the driver station's), and
+`ds/tick/left_x` against `trace/tick/duty_fl` to see a stick move reach a
+wheel. These are 50 Hz rows; plot them with the dots style.
+
 Robot values sit on the **Pico's** clock (each sample when it was taken,
 not when WiFi delivered it), so their spacing is exact even over a jittery
 hotspot. A value the firmware adds later is exported with no change to the
 driver station.
+
+## 6h. Running on the 2S battery
+
+The **Battery** box under the enable button shows volts per cell (the
+pack voltage over two) and the pack voltage. On the lab supply it simply
+shows the supply.
+
+- **Orange, BATTERY LOW** - about a minute left. Finish what you are doing
+  and stop.
+- **Flashing red, BATTERY CRITICAL, and the alarm** - stop now; the pack
+  is being damaged. The alarm keeps going, even disabled (the robot still
+  draws 0.2 A idle), until the battery is unplugged or a charged one is in.
+- **Nothing disables the robot for a low battery.** Stopping is your call.
+
+Brief dips when the motors start never trigger these: the box judges the
+highest reading of the last 5 seconds, and says "measuring..." for the
+first 5 seconds after connecting. Once a warning shows it stays, even
+when the voltage bounces back after you stop - a resting LiPo always
+does, and it has not recharged.
+
+**Discharging to storage.** Drive the robot (or leave it on, enabled or
+not) until the box shows the storage range, then **disable and wait 10
+seconds**: a reading taken while driving is sagged. Green *Storage
+voltage - safe to store for weeks* (3.75-3.90 V/cell) means unplug it now.
+Thresholds are at the top of `pc/battery.py` (`ARCHITECTURE.md` §23).
 
 ---
 

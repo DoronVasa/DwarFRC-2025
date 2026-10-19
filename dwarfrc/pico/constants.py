@@ -53,6 +53,16 @@ WATCHDOG_TIMEOUT_MS = 250
 HW_WDT_TIMEOUT_MS = 1500
 HW_WDT_ENABLED = False            # set False while debugging at the REPL
 
+# --------------------------------------------------------------- latency traces
+# Diagnostics for input lag (ARCHITECTURE.md section 24). Each telemetry
+# message carries every control tick since the last one (tick_trace) and
+# every control frame received (rx_trace), so the driver station's export
+# sees 50 Hz timing, not 10 Hz. Rows beyond these caps (no PC to send to)
+# drop the oldest. False sends neither - the robot behaves the same.
+TRACE_ENABLED = True
+TRACE_TICK_ROWS = 10             # 5 ticks per telemetry period, with slack
+TRACE_RX_ROWS = 25               # 5 frames per period; bursts after a stall
+
 # --------------------------------------------------------------- logging
 LOG_QUEUE_MAX = 64               # drop-oldest beyond this
 LOG_MAX_PER_SEC = 50             # token bucket; bursts cannot starve telemetry

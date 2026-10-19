@@ -22,6 +22,7 @@ class ControlState:
         self._pressed = []            # edge queues, drained by the scheduler
         self._released = []
         self.seq = -1
+        self.pc_t_ms = None           # the PC's clock when it sent that frame
         self.last_rx_ms = None        # None = never heard from the PC
         self.pc_addr = None           # (ip, port) - where telemetry goes
         self.frames_rx = 0
@@ -46,6 +47,7 @@ class ControlState:
                 return False
 
         self.seq = ctl["seq"]
+        self.pc_t_ms = ctl["pc_t_ms"]
         self.enabled = ctl["enabled"]
         self.vx = ctl["vx"]
         self.vy = ctl["vy"]

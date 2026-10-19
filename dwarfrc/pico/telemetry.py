@@ -16,7 +16,7 @@ except ImportError:
 import gc
 
 import constants
-from clock import now_ms
+from clock import now_ms, ticks_us, us_since
 from comms import protocol
 
 
@@ -24,12 +24,18 @@ class Telemetry:
     def __init__(self):
         self.link = None                  # set after Link is constructed
         self.providers = []               # callables -> dict, merged into snapshot
+        self.trace_providers = []         # callables -> dict, for the trace message
         self.state_providers = []
         self._queue = []
         self._tokens = constants.LOG_MAX_PER_SEC
         self._last_refill = now_ms()
         self.seq = 0
         self.dropped_logs = 0
+        self.last_bytes = 0               # size of the previous snapshot on the wire
+        self.last_us = 0                  # time to build + encode + send it
+        self.trace_seq = 0
+        self.trace_bytes = 0
+        self.trace_us = 0
         self._min_level = constants.LOG_LEVELS.index(constants.LOG_MIN_LEVEL)
 
     def attach(self, link):
@@ -38,6 +44,11 @@ class Telemetry:
     def add_provider(self, fn):
         """Register a callable returning a dict merged into each snapshot."""
         self.providers.append(fn)
+
+    def add_trace_provider(self, fn):
+        """Register a callable returning a dict merged into each trace
+        message (latency diagnostics, constants.TRACE_ENABLED)."""
+        self.trace_providers.append(fn)
 
     def add_state_provider(self, fn):
         """Register a callable returning a dict merged into snapshot["state"]."""
@@ -88,7 +99,14 @@ class Telemetry:
         # gc.mem_free() is MicroPython-only; guarding it keeps the whole
         # telemetry path runnable under CPython for host-side tests.
         mem_free = getattr(gc, "mem_free", None)
-        values = {"free_mem": mem_free() if mem_free else None}
+        values = {
+            "free_mem": mem_free() if mem_free else None,
+            # The previous message's: a 2 KB+ datagram is fragmented in two.
+            "tel_bytes": self.last_bytes,
+            "tel_us": self.last_us,
+            "logs_queued": len(self._queue),
+            "logs_dropped": self.dropped_logs,
+        }
         for fn in self.providers:
             try:
                 values.update(fn())
@@ -96,8 +114,26 @@ class Telemetry:
                 values["provider_error"] = str(e)
         return protocol.make_telemetry(self.seq, now_ms(), state, values)
 
+    def trace_snapshot(self):
+        self.trace_seq += 1
+        values = {"bytes": self.trace_bytes, "us": self.trace_us}
+        for fn in self.trace_providers:
+            try:
+                values.update(fn())
+            except Exception as e:
+                values["provider_error"] = str(e)
+        return protocol.make_trace(self.trace_seq, now_ms(), values)
+
     async def task_telemetry(self):
         while True:
             if self.link is not None:
-                self.link.send_to_pc(self.snapshot())
+                start = ticks_us()
+                if self.link.send_to_pc(self.snapshot()):
+                    self.last_bytes = self.link.last_tx_bytes
+                self.last_us = us_since(start)
+                if constants.TRACE_ENABLED and self.trace_providers:
+                    start = ticks_us()
+                    if self.link.send_to_pc(self.trace_snapshot()):
+                        self.trace_bytes = self.link.last_tx_bytes
+                    self.trace_us = us_since(start)
             await asyncio.sleep_ms(constants.TELEMETRY_PERIOD_MS)

@@ -8,6 +8,8 @@ import sys, types, time as _t
 if not hasattr(_t, "ticks_ms"):
     _t.ticks_ms = lambda: int(_t.monotonic() * 1000) & 0x3FFFFFFF
     _t.ticks_diff = lambda a, b: ((a - b + 0x20000000) & 0x3FFFFFFF) - 0x20000000
+if not hasattr(_t, "ticks_us"):
+    _t.ticks_us = lambda: int(_t.monotonic() * 1000000) & 0x3FFFFFFF
 if not hasattr(_t, "sleep_ms"):
     _t.sleep_ms = lambda ms: _t.sleep(ms / 1000.0)
 

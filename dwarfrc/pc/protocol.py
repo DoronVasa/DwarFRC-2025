@@ -18,6 +18,7 @@ MSG_CONTROL = "control"
 MSG_TELEMETRY = "telemetry"
 MSG_LOG = "log"
 MSG_BEACON = "beacon"
+MSG_TRACE = "trace"         # latency diagnostics, ARCHITECTURE.md section 24
 
 # Must match pico/constants.py.
 CONTROL_PORT = 5800      # Pico listens
@@ -34,6 +35,12 @@ _T0 = time.monotonic()
 def pc_now_ms() -> int:
     """Milliseconds since app start. Never wall clock, matching the Pico."""
     return int((time.monotonic() - _T0) * 1000)
+
+
+def pc_now_ms_precise() -> float:
+    """pc_now_ms() with the fraction kept - for timing the driver station
+    itself (the latency trace), never for the wire."""
+    return (time.monotonic() - _T0) * 1000.0
 
 
 def encode(msg: dict) -> bytes:

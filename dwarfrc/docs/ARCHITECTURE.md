@@ -290,6 +290,9 @@ subsystem adds its own keys without this file's structure changing.
 not answering. They are present-but-null rather than absent so the PC's
 plots have a stable schema to bind to.
 
+**Trace** (latency diagnostics, right after each telemetry message, its
+own datagram): per-tick and per-frame tables - §24 has the schema.
+
 **Log** (event-driven, sent as they occur, rate-limited to ~50/s with
 drop-oldest on overflow so a burst can't starve telemetry):
 ```json
@@ -1710,3 +1713,153 @@ pc/app.py                    # the button; _ds_sample(); recorder hooks
 pc/ui/log_view.py            # localMessage: DS log lines, before the level filter
 tools/test_export.py         # host tests, incl. a port of PlotJuggler's CSV reader
 ```
+
+## 23. Battery warnings (driver station)
+
+Asked for by the human ahead of switching from the lab supply to 2S LiPo
+packs (2026-10). The driver station judges the pack from telemetry's
+`battery_v` (the INA226's VBUS, which taps the pack directly) and shows a
+**Battery** box under the enable button. `pc/battery.py` is the logic,
+pure and host-tested (`tools/test_battery.py`); `pc/ui/battery_view.py`
+draws it. No firmware change.
+
+**It never disables the robot, at any voltage** - the human's rule. The
+driver decides when to stop; the test suite checks that nothing in the
+battery path touches the enable switch.
+
+| Level | Per cell (pack) | Shows |
+|---|---|---|
+| OK | above 3.50 V (7.00 V) | the voltage |
+| LOW | under 3.50 V (7.00 V) | orange banner: finish up, about a minute left |
+| CRITICAL | under 3.30 V (6.60 V) | flashing red banner + `Battery Voltage Alarm.mp3`, looped |
+| storage | 3.75-3.90 V (7.50-7.80 V), resting | green: safe to store for weeks |
+
+The box always shows volts per cell (pack / 2 - the robot cannot see the
+balance lead, so a weak cell hides in the average) and the pack voltage.
+
+Why these numbers: a LiPo is flat through most of its charge, then falls
+off a cliff below ~3.5 V/cell, and is damaged below ~3.0. This robot draws
+0.2 A idle and 2 A at most, so it sags only ~0.1 V on the pack, and the
+thresholds are set for that light load. 3.30 leaves margin over 3.0 for a
+reading that sags again when the robot moves. The storage band is where
+chargers' storage mode aims (3.80-3.85). They are constants at the top of
+`pc/battery.py`; the pack's datasheet wins.
+
+**Current spikes.** A level is judged on the *highest* reading of the
+last 5 s, not the latest. A dip is downward, so it never moves the
+highest reading: only a pack that stayed low for the whole window counts.
+Nothing is judged until a full window has arrived after (re)connecting.
+
+**Latch.** LOW and CRITICAL stay until the reading reaches 3.75 V/cell (a
+charged pack) or the link is lost for 2 s (robot off; judged afresh after
+reconnecting). Without it, a stopped LiPo bouncing back 0.1-0.15 V/cell
+would clear the warning and bring it back on the next move. The alarm
+loops until then - including while disabled, since the idle 0.2 A still
+drains the pack. Unplugging the battery stops it.
+
+**Storage** needs the pack resting: the robot disabled for 10 s, so only
+the idle draw is on it. In the band while enabled (or disabled less than
+10 s) the box says to stay disabled and check.
+
+The level, the judged voltage, storage and resting are exported to
+PlotJuggler as `ds/battery/...` (§22).
+
+## 24. Latency diagnostics - what is recorded for chasing input lag
+
+Asked for by the human (2026-10) before a dedicated session on input
+lag, which had become bad enough to make precise scoring hard: make sure
+every number that could explain it is in the PlotJuggler export (§22).
+This section is the handoff - what is recorded, how to read it, and
+what was noticed while adding it. **Nothing here changes behaviour.**
+`constants.TRACE_ENABLED = False` removes all of it on the robot.
+
+### The path a stick movement takes, and where each step is measured
+
+| Step | Measured by | Columns |
+|---|---|---|
+| DS tick runs (should be every 20 ms) | DS tick trace, every tick | `ds/tick/interval_ms`, `ds/tick/dur_ms` |
+| controller read | DS tick trace | `ds/tick/poll_ms`, raw `ds/tick/left_x` ... `r2` |
+| DS busy drawing between ticks | DS tick trace | `ds/tick/handler_ms` (time in telemetry/log/trace handlers since the last tick) |
+| frame sent | DS tick trace | `ds/tick/seq`, `ds/tick/sent`, shaped `ds/tick/vx` `vy` `omega` |
+| WiFi, PC -> Pico | robot receive trace, every frame | `trace/rx/uplink_ms` (one way, real) |
+| waiting for the receive task | robot receive trace | `trace/rx/burst_n` (2+ = queued behind another), `trace/rx_poll_gap_max_ms`, `trace/rx_burst_max` |
+| frame used or dropped as stale | robot receive trace | `trace/rx/accepted` |
+| control tick acts on it | robot tick trace, every tick | `trace/tick/input_age_ms` (DS send -> the tick that used it), `trace/tick/seq`, `trace/tick/age_ms` |
+| control loop health | robot tick trace | `trace/tick/late_ms` (held past its slot by other tasks), `trace/tick/dur_us` |
+| what the robot commanded | robot tick trace | `trace/tick/vx` `vy` `omega`, `trace/tick/duty_fl` ... `duty_br`, `trace/tick/elevator_pos` `elevator_speed`, `trace/tick/arm_angle` |
+| WiFi, Pico -> PC | telemetry | `ds/telemetry_delay_ms` (one way, real) |
+| radio | telemetry + trace | `state/wifi_rssi`, `trace/wifi_rssi`, `trace/wifi_pm` (power-save mode actually in force) |
+| telemetry cost | telemetry | `tel_bytes`, `tel_us` (previous message's size and build+send time), `trace/bytes`, `trace/us`, `logs_queued`, `logs_dropped` |
+
+Plus what was already there: `loop_hz`, `loop_overruns`, `ctl_age_ms`,
+`ctl_seq`, `rx/*` counters, `free_mem`, `state/enabled`, `ds/enabled`.
+
+`input_age_ms` is the headline: how old the operator's command was when
+the robot acted on it. A tick is 20 ms, so ~uplink + 0-20 ms is healthy;
+anything else is lag, and the other columns say where it came from.
+
+### How it travels
+
+**Robot.** `comms/link.py` records a row per control frame read (Pico read
+time, seq, the PC's send time from the frame, accepted, place in the
+drain). `main.py` records a row per control tick (start, lateness,
+duration, the frame in force and its PC send time, the command, the
+duties, the elevator and arm). Both go out in a separate **`trace`
+message** right after each telemetry message - not inside telemetry,
+which is already 2.2 KB (two IP fragments) and would have become three.
+A trace is ~1.1 KB, one packet. Rows are capped
+(`TRACE_TICK_ROWS`, `TRACE_RX_ROWS`) when there is no PC to send to.
+
+```json
+{"type": "trace", "seq": 812, "t_ms": 81230, "bytes": 1106, "us": 1800,
+ "rx_poll_gap_max_ms": 3, "rx_burst_max": 1, "rx_dropped": 0,
+ "wifi_pm": 10555714, "wifi_rssi": -52, "tick_dropped": 0,
+ "rx":   {"cols": ["t_ms", "seq", "pc_t_ms", "accepted", "burst_n"], "rows": [[...], ...]},
+ "tick": {"cols": ["t_ms", "late_ms", "dur_us", "seq", "pc_t_ms", "age_ms", "enabled",
+                   "vx", "vy", "omega", "duty_fl", "duty_fr", "duty_bl", "duty_br",
+                   "elevator_pos", "elevator_speed", "arm_angle"], "rows": [[...], ...]}}
+```
+
+**Driver station.** `app.py` records a row per tick (`TRACE_COLS`), in
+batches of 10, and the trace message as it arrives. The live window shows
+none of it.
+
+**Export.** A `{"cols", "rows"}` table in any message becomes one CSV row
+per row, at that row's own time (`t_ms` = robot clock, `ds_ms` = DS clock)
+- so robot ticks, frames and DS ticks are all 50 Hz in the file. A row
+with both `t_ms` and `pc_t_ms` gets the difference: `uplink_ms` /
+`input_age_ms`.
+
+### One-way delays, both ways
+
+The receive rows carry the PC's send time of each frame, so the export
+now has timings in both directions and finds the clock offset NTP's way:
+per 30 s block, offset = (least downlink sample - least uplink sample) / 2.
+Both one-way delays are then real numbers, exact when the fastest uplink
+equals the fastest downlink; otherwise each is off by half their
+difference (tested: within 1.5 ms on a synthetic session with drift,
+jitter and a lag spike). Firmware without the trace falls back to §22's
+method, which counts the fastest downlink as zero.
+
+### Noticed while adding this - suspects, not findings
+
+Unverified; for the lag session to confirm or rule out with the data:
+
+- **Telemetry is 2.2 KB**, so every message is two IP fragments; losing
+  either loses both, and the Pico's stack and the hotspot do the
+  reassembly work 10 times a second on the same radio as the control
+  frames. `tel_bytes` / `tel_us` measure it.
+- **The DS tick is a default `QTimer`** (CoarseTimer). On Windows that
+  can mean ~15.6 ms granularity, so a "20 ms" tick may land at 16 or 31.
+  `ds/tick/interval_ms` and `ds/timer` show it.
+- **Plots and the log redraw on the DS's only thread.** pyqtgraph
+  `setData(list(deque))` for ~10 series at 10 Hz, rich-text log appends,
+  state tabs - all between control ticks. `ds/tick/handler_ms` shows it.
+- **The Pico applies a frame at the next tick**, up to 20 ms after it is
+  read, by design; and the receive task polls every `RX_POLL_MS` (2 ms)
+  only when asyncio lets it - `late_ms`, `rx_poll_gap_max_ms` and
+  `burst_n` show when it cannot.
+- **Each control tick talks I2C** (magnetometer, INA226, expander writes
+  on a direction change); `dur_us` shows its cost and its spikes.
+- **WiFi power save** is set off at boot, but nothing checked it took;
+  `trace/wifi_pm` now reports the mode in force (0xA11140 = off).

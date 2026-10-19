@@ -77,6 +77,7 @@ import bisect
 import json
 import os
 import zlib
+from collections import deque
 
 TIME = "time"
 OFFSET_BLOCK_MS = 30000       # one clock anchor per this much robot time
@@ -85,12 +86,22 @@ LOG_LEVELS = ("DEBUG", "INFO", "WARN", "ERROR")
 
 # record kinds - see recorder.py
 TELEMETRY = "T"
+ROBOT_TRACE = "R"             # the robot's latency trace message
 ROBOT_LOG = "L"
 DS = "D"
+DS_TRACE = "S"                # the driver station's per-tick trace
 DS_LOG = "M"
+_ROBOT_OTHER = (ROBOT_TRACE, ROBOT_LOG)   # on the robot's clock, not telemetry
 
 # Column groups, in file order.
-_GROUP_ORDER = {TELEMETRY: 0, ROBOT_LOG: 1, DS: 2, DS_LOG: 3}
+_GROUP_ORDER = {TELEMETRY: 0, ROBOT_TRACE: 1, ROBOT_LOG: 2, DS: 3, DS_TRACE: 4, DS_LOG: 5}
+
+# A table row's time column: t_ms is the robot's clock, ds_ms the DS's.
+# A row with both t_ms and pc_t_ms (the PC's send time of a control frame)
+# gets the difference as a column - one-way delay, by table:
+_SINCE_SEND = {"trace/rx": "uplink_ms", "trace/tick": "input_age_ms"}
+_SINCE_SEND_DEFAULT = "since_pc_send_ms"
+_WINDOW_MARGIN_MS = 5000      # a message's rows can be this much older than it
 
 # Choices offered by the driver station: (label, seconds or None = all).
 WINDOWS = (
@@ -123,9 +134,52 @@ def flatten(obj, prefix=""):
     return out
 
 
+def is_table(obj):
+    """{"cols": [...], "rows": [[...], ...]}: many samples in one message,
+    exported one CSV row each (the latency traces)."""
+    return (isinstance(obj, dict) and isinstance(obj.get("cols"), (list, tuple))
+            and isinstance(obj.get("rows"), list))
+
+
+def split_tables(obj, path=""):
+    """[(path, cols, rows)] for every table in a message body."""
+    out = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            sub = path + "/" + _clean(key) if path else _clean(key)
+            if is_table(value):
+                out.append((sub, list(value["cols"]), value["rows"]))
+            elif isinstance(value, dict):
+                out += split_tables(value, sub)
+    return out
+
+
+def least_uplink(msg):
+    """min(Pico read time - PC send time) over a trace message's receive
+    rows, or None: the robot's half of the clock-offset estimate."""
+    rx = msg.get("rx")
+    if not is_table(rx):
+        return None
+    cols = list(rx["cols"])
+    if "t_ms" not in cols or "pc_t_ms" not in cols:
+        return None
+    a, b = cols.index("t_ms"), cols.index("pc_t_ms")
+    best = None
+    for row in rx["rows"]:
+        try:
+            d = row[a] - row[b]
+        except (IndexError, TypeError):
+            continue
+        if row[b] and (best is None or d < best):
+            best = d
+    return best
+
+
 def _flatten(obj, path, out):
     if isinstance(obj, dict):
         for key, value in obj.items():
+            if is_table(value):
+                continue                    # exported as rows, not columns
             key = _clean(key)
             _flatten(value, path + "/" + key if path else key, out)
     elif isinstance(obj, (list, tuple)):
@@ -150,7 +204,9 @@ def message_body(kind, payload):
     """The part of a record that becomes columns, by kind."""
     if kind == TELEMETRY:
         return {k: v for k, v in payload.items() if k != "type"}
-    if kind == DS:
+    if kind == ROBOT_TRACE:
+        return {"trace": {k: v for k, v in payload.items() if k != "type"}}
+    if kind in (DS, DS_TRACE):
         return {"ds": payload}
     if kind == ROBOT_LOG:
         return {"log": {"robot": _log_body(payload)}}
@@ -179,74 +235,115 @@ def note_codes(codes, kind, payload):
 
 
 # ------------------------------------------------------------- robot time
-def robot_times(records):
-    """{record index: time in DS ms} for every robot record (telemetry and
-    robot log), and {record index: delay ms} for telemetry. records are
-    (ds_ms, kind, blob, t_ms) in arrival order."""
-    # Telemetry, split into epochs at each reboot.
-    epochs = []               # [[(t_ms, ds_ms, index), ...], ...]
-    tel_rx = []               # arrival order: (ds_ms, epoch, t_ms)
-    last_t = None
-    for i, (ds_ms, kind, _, t_ms) in enumerate(records):
-        if kind != TELEMETRY or t_ms is None:
-            continue
-        # A reordered packet is a small step back, not a reboot.
-        if last_t is None or t_ms < last_t - REBOOT_DROP_MS:
-            epochs.append([])
-            last_t = t_ms
-        else:
-            last_t = max(last_t, t_ms)
-        epochs[-1].append((t_ms, ds_ms, i))
-        tel_rx.append((ds_ms, len(epochs) - 1, t_ms))
+class RobotClock:
+    """Places robot records (and the rows inside them) on the driver
+    station's clock. See the module docstring, "Robot time".
 
-    times, delays = {}, {}
-    offsets = []              # per epoch: (sorted t list, offset list)
-    for samples in epochs:
-        samples.sort()
-        t = [s[0] for s in samples]
-        lag = [s[1] - s[0] for s in samples]
-        anchors = _anchors(t, lag, OFFSET_BLOCK_MS)
-        offsets.append(anchors)
-        off = [_offset(anchors, x) for x in t]
-        prev = None
-        for (t_ms, ds_ms, i), o in zip(samples, off):
-            at = t_ms + o
-            if prev is not None and at <= prev:
-                at = prev + 1e-3      # never two robot samples out of order
-            times[i] = at
-            delays[i] = ds_ms - at
-            prev = at
+    times:    {record index: DS ms} for every robot record
+    delays:   {telemetry record index: downlink ms}
+    epoch_of: {record index: epoch} - which boot of the Pico it came from
+    """
 
-    # Logs: the epoch of the telemetry that arrived just before, unless the
-    # log's clock says it is from a reboot that telemetry has not shown yet.
-    rx_keys = [r[0] for r in tel_rx]
-    for i, (ds_ms, kind, _, t_ms) in enumerate(records):
-        if kind != ROBOT_LOG:
-            continue
-        at = None
-        if t_ms is not None and tel_rx:
+    def __init__(self, records):
+        # Telemetry, split into epochs at each reboot.
+        epochs = []           # [[(t_ms, ds_ms, index), ...], ...]
+        tel_rx = []           # arrival order: (ds_ms, epoch, t_ms)
+        last_t = None
+        self.epoch_of = {}
+        for i, rec in enumerate(records):
+            ds_ms, kind, t_ms = rec[0], rec[1], rec[3]
+            if kind != TELEMETRY or t_ms is None:
+                continue
+            # A reordered packet is a small step back, not a reboot.
+            if last_t is None or t_ms < last_t - REBOOT_DROP_MS:
+                epochs.append([])
+                last_t = t_ms
+            else:
+                last_t = max(last_t, t_ms)
+            epochs[-1].append((t_ms, ds_ms, i))
+            tel_rx.append((ds_ms, len(epochs) - 1, t_ms))
+            self.epoch_of[i] = len(epochs) - 1
+
+        # Traces and logs: the epoch of the telemetry that arrived just
+        # before, unless their clock says a reboot telemetry has not shown.
+        rx_keys = [r[0] for r in tel_rx]
+        uplinks = [[] for _ in epochs]          # per epoch: (t_ms, least uplink)
+        for i, rec in enumerate(records):
+            ds_ms, kind, t_ms = rec[0], rec[1], rec[3]
+            if kind not in _ROBOT_OTHER or t_ms is None or not tel_rx:
+                continue
             k = bisect.bisect_right(rx_keys, ds_ms) - 1
             epoch = tel_rx[k][1] if k >= 0 else 0
             if k >= 0 and t_ms < tel_rx[k][2] - REBOOT_DROP_MS:
                 epoch += 1
-            if epoch < len(offsets):
+            if epoch < len(epochs):
+                self.epoch_of[i] = epoch
+                if len(rec) > 4 and rec[4] is not None:
+                    uplinks[epoch].append((t_ms, rec[4]))
+
+        self.times, self.delays = {}, {}
+        self._anchors = []
+        for e, samples in enumerate(epochs):
+            samples.sort()
+            uplinks[e].sort()
+            anchors = _anchors(samples, uplinks[e], OFFSET_BLOCK_MS)
+            self._anchors.append(anchors)
+            prev = None
+            for t_ms, ds_ms, i in samples:
+                at = t_ms + _offset(anchors, t_ms)
+                if prev is not None and at <= prev:
+                    at = prev + 1e-3      # never two robot samples out of order
+                self.times[i] = at
+                self.delays[i] = ds_ms - at
+                prev = at
+
+        for i, rec in enumerate(records):
+            if rec[1] in _ROBOT_OTHER:
+                at = self.to_ds(self.epoch_of.get(i), rec[3])
                 # cannot arrive before it was sent
-                at = min(t_ms + _offset(offsets[epoch], t_ms), ds_ms)
-        times[i] = ds_ms if at is None else at
-    return times, delays
+                self.times[i] = rec[0] if at is None else min(at, rec[0])
+
+    def to_ds(self, epoch, t_ms):
+        """A robot time in that epoch, on the DS's clock (ms), or None."""
+        if epoch is None or t_ms is None or epoch >= len(self._anchors):
+            return None
+        return t_ms + _offset(self._anchors[epoch], t_ms)
 
 
-def _anchors(t, lag, block):
-    """[(t, lag)]: the least-delayed sample in each block of robot time.
-    t must be sorted."""
+def robot_times(records):
+    """({record index: DS ms}, {telemetry record index: downlink ms})."""
+    clock = RobotClock(records)
+    return clock.times, clock.delays
+
+
+def _anchors(samples, uplinks, block):
+    """[(t, offset)], one per block of robot time, DS ms = t + offset.
+
+    samples: telemetry (t_ms, ds_ms, i), sorted; each gives a downlink
+    sample d2 = arrival - t = offset + downlink. uplinks: (t_ms, least
+    uplink) from trace messages, sorted; each gives d1 = Pico read time -
+    PC send time = -offset + uplink. With both in a block, offset is
+    (min d2 - min d1) / 2 - NTP's midpoint, exact when the fastest uplink
+    and downlink are equal. With telemetry alone (firmware without the
+    trace), offset is min d2: the fastest downlink counted as zero.
+    """
     anchors = []
-    start, n = 0, len(t)
+    up_t = [u[0] for u in uplinks]
+    start, n = 0, len(samples)
     while start < n:
         end = start
-        while end < n and t[end] < t[start] + block:
+        while end < n and samples[end][0] < samples[start][0] + block:
             end += 1
-        best = min(range(start, end), key=lambda k: lag[k])
-        anchors.append((t[best], lag[best]))
+        t0, t1 = samples[start][0], samples[end - 1][0]
+        d2 = min(samples[k][1] - samples[k][0] for k in range(start, end))
+        lo = bisect.bisect_left(up_t, t0)
+        hi = bisect.bisect_right(up_t, t0 + block)
+        if lo < hi:
+            d1 = min(uplinks[k][1] for k in range(lo, hi))
+            anchors.append(((t0 + t1) / 2.0, (d2 - d1) / 2.0))
+        else:
+            best = min(range(start, end), key=lambda k: samples[k][1] - samples[k][0])
+            anchors.append((samples[best][0], samples[best][1] - samples[best][0]))
         start = end
     return anchors
 
@@ -267,43 +364,50 @@ def _offset(anchors, t):
 # ----------------------------------------------------------------- export
 def export(records, codes, now_ms, window_s, path):
     """Write the records from the last window_s seconds (None = all) to a
-    CSV at path. records: (ds_ms, kind, blob, t_ms), in arrival order.
-    codes: {path: {text: code}} from the recorder. Returns a dict of stats.
+    CSV at path. records: (ds_ms, kind, blob, t_ms, uplink), in arrival
+    order. codes: {path: {text: code}} from the recorder. Returns a dict
+    of stats.
 
-    Two passes over the compressed records - one to find the columns, one
-    to write - so memory stays flat however long the session: holding
-    every flattened row of an hour would be ~0.5 GB.
+    Two passes over the compressed records - one to find the columns and
+    the row order, one to write - so memory stays flat however long the
+    session: holding every flattened row of an hour would be ~0.5 GB.
     """
-    times, delays = robot_times(records)
+    clock = RobotClock(records)
     start = None if window_s is None else now_ms - window_s * 1000.0
 
-    order = []                # (time_ms, record index), sorted
-    for i, (ds_ms, _, _, _) in enumerate(records):
-        at = times.get(i, ds_ms)
-        if start is None or at >= start:
-            order.append((at, i))
+    order = []                # (time_ms, record index, row in record)
+
+    def first_pass():
+        for i, rec in enumerate(records):
+            if start is not None and clock.times.get(i, rec[0]) < start - _WINDOW_MARGIN_MS:
+                continue
+            for j, at, leaves in _expand(i, rec, clock, _decode(rec)):
+                if start is None or at >= start:
+                    order.append((at, i, j))
+                    yield at, rec[1], leaves
+
+    columns = _columns(first_pass(), codes)
     order.sort()
-
-    def rows():
-        for at, i in order:
-            _, kind, blob, _ = records[i]
-            leaves = flatten(message_body(kind, json.loads(zlib.decompress(blob))))
-            if i in delays:
-                leaves.append(("ds/telemetry_delay_ms", round(delays[i], 1)))
-            yield at, kind, leaves
-
-    columns = _columns(rows(), codes)
     index = {}
     sets = {}                 # list path -> its item columns
     for n, (name, source, how) in enumerate(columns):
         index[name] = n
         if how == "item":
             sets.setdefault(source, []).append((n, name[len(source) + 1:]))
+
+    cache, cached = {}, deque()   # a record's rows sit close together in time
     with open(path, "w", newline="\n", encoding="utf-8") as f:
         f.write(",".join([TIME] + [c[0] for c in columns]) + "\n")
-        for at, _, leaves in rows():
+        for at, i, j in order:
+            rows = cache.get(i)
+            if rows is None:
+                rows = cache[i] = dict((r[0], r[2]) for r in
+                                       _expand(i, records[i], clock, _decode(records[i])))
+                cached.append(i)
+                if len(cached) > 256:
+                    cache.pop(cached.popleft(), None)
             cells = [""] * len(columns)
-            _fill(cells, index, sets, leaves, codes)
+            _fill(cells, index, sets, rows[j], codes)
             f.write("%.3f," % (at / 1000.0) + ",".join(cells) + "\n")
 
     span = (order[-1][0] - order[0][0]) / 1000.0 if order else 0.0
@@ -314,6 +418,44 @@ def export(records, codes, now_ms, window_s, path):
         "seconds": round(span, 1),
         "bytes": os.path.getsize(path),
     }
+
+
+def _decode(rec):
+    return json.loads(zlib.decompress(rec[2]))
+
+
+def _expand(i, rec, clock, payload):
+    """[(row, time ms, leaves)]: the record's own row (-1), then one per
+    row of each table in it."""
+    ds_ms, kind = rec[0], rec[1]
+    body = message_body(kind, payload)
+    at = clock.times.get(i, ds_ms)
+    leaves = flatten(body)
+    if i in clock.delays:
+        leaves.append(("ds/telemetry_delay_ms", round(clock.delays[i], 1)))
+    out = [(-1, at, leaves)]
+    epoch = clock.epoch_of.get(i)
+    j = 0
+    for path, cols, rows in split_tables(body):
+        tcol = cols[0] if cols else None
+        for row in rows:
+            values = dict(zip(cols, row))
+            row_at = None
+            if tcol == "t_ms":
+                row_at = clock.to_ds(epoch, values.get("t_ms"))
+            elif tcol == "ds_ms" and isinstance(values.get("ds_ms"), (int, float)):
+                row_at = float(values["ds_ms"])
+            if row_at is None:
+                row_at = at
+            row_leaves = [(path + "/" + _clean(c), v) for c, v in values.items()
+                          if c != "ds_ms" and not isinstance(v, (dict, list))]
+            pc_t = values.get("pc_t_ms")
+            if tcol == "t_ms" and isinstance(pc_t, (int, float)) and pc_t:
+                name = _SINCE_SEND.get(path, _SINCE_SEND_DEFAULT)
+                row_leaves.append((path + "/" + name, round(row_at - pc_t, 1)))
+            out.append((j, row_at, row_leaves))
+            j += 1
+    return out
 
 
 def _columns(rows, codes):
