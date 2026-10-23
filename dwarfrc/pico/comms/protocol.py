@@ -8,8 +8,12 @@ there too, and in docs/ARCHITECTURE.md section 8.
 Message kinds:
   control    PC   -> Pico       50Hz
   telemetry  Pico -> PC         10Hz
+  trace      Pico -> PC         10Hz, latency diagnostics
   log        Pico -> PC         event-driven, rate-limited
   beacon     Pico -> broadcast  1Hz
+
+Protocol 2: control frames carry button presses and releases as numbered
+"events", each repeated in several frames (ARCHITECTURE.md section 25).
 """
 
 import json
@@ -23,9 +27,32 @@ MSG_BEACON = "beacon"
 MSG_TRACE = "trace"
 
 
+def dumps(obj):
+    """Compact JSON - no space after "," and ":", a tenth fewer bytes to
+    format and send. Older MicroPython has no separators argument."""
+    try:
+        return json.dumps(obj, separators=(",", ":"))
+    except TypeError:
+        return json.dumps(obj)
+
+
 def encode(msg):
     """dict -> bytes, newline-terminated."""
-    return (json.dumps(msg) + "\n").encode()
+    return (dumps(msg) + "\n").encode()
+
+
+def fields(values):
+    """A dict's members as JSON text without the braces ('"a":1,"b":2'),
+    "" for an empty dict. Telemetry is encoded a provider at a time and
+    the pieces joined with join_fields() (ARCHITECTURE.md section 25)."""
+    return dumps(values)[1:-1]
+
+
+def join_fields(parts):
+    """The pieces from fields() as one encoded message. A key in two
+    pieces appears twice and the later one wins when decoded - the same
+    rule as dict.update()."""
+    return ("{" + ",".join(p for p in parts if p) + "}\n").encode()
 
 
 def decode(data):
@@ -74,6 +101,25 @@ def _str_list(msg, key):
     return [x for x in v if isinstance(x, str)]
 
 
+EVENTS_MAX = 32          # button events per frame; more is not this protocol
+
+
+def _events(msg):
+    """[(event number, action, pressed)] in number order, or None when the
+    frame has none (a protocol-1 driver station sends lists instead)."""
+    v = msg.get("events")
+    if not isinstance(v, (list, tuple)):
+        return None
+    out = []
+    for e in v[:EVENTS_MAX]:
+        if (isinstance(e, (list, tuple)) and len(e) == 3
+                and isinstance(e[0], int) and not isinstance(e[0], bool)
+                and isinstance(e[1], str)):
+            out.append((e[0], e[1], bool(e[2])))
+    out.sort()
+    return out
+
+
 def validate_control(msg):
     """Normalize an inbound control message, or return None if unusable.
 
@@ -101,6 +147,7 @@ def validate_control(msg):
         "vy": _clamp(_num(drive, "vy"), -lim, lim),
         "omega": _clamp(_num(drive, "omega"), -lim, lim),
         "actions_held": _str_list(msg, "actions_held"),
+        "events": _events(msg),
         "actions_pressed": _str_list(msg, "actions_pressed"),
         "actions_released": _str_list(msg, "actions_released"),
     }

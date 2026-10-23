@@ -113,7 +113,10 @@ class DriverStation(QMainWindow):
         self._build_layout()
         self._wire()
 
+        # Precise: on Windows the default (coarse) timer lands on a ~16 ms
+        # grid, so a "20 ms" tick came at 16 or 31 ms (ARCHITECTURE.md 25).
         self.tick_timer = QTimer(self)
+        self.tick_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.tick_timer.timeout.connect(self.tick)
         self.tick_timer.start(protocol.CONTROL_PERIOD_MS)
 
@@ -134,9 +137,9 @@ class DriverStation(QMainWindow):
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.telemetry_view)
         split.addWidget(self.log_view)
-        split.setStretchFactor(0, 2)
+        split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
-        split.setSizes([650, 350])
+        split.setSizes([420, 580])
         split.setChildrenCollapsible(False)
 
         # Never takes focus (like the Game button): Space and Enter are
@@ -211,6 +214,7 @@ class DriverStation(QMainWindow):
         self.link.linkStateChanged.connect(self._on_link_state)
         self.discovery.picoAddressChanged.connect(self._on_address)
         self.discovery.beaconAgeChanged.connect(self._on_beacon_age)
+        self.discovery.protocolMismatch.connect(self._on_protocol_mismatch)
         self.status.manualIpChanged.connect(self._on_manual_ip)
         self.enable_toggle.disableRequested.connect(self.game.on_operator_disable)
 
@@ -248,6 +252,12 @@ class DriverStation(QMainWindow):
         self.status.set_target(target, self.discovery.manual_ip is not None)
         self.log_view.append_local(
             "INFO", "manual address %s" % (self.discovery.manual_ip or "cleared"))
+
+    def _on_protocol_mismatch(self, proto):
+        self.log_view.append_local(
+            "ERROR", "the robot's firmware speaks protocol %d and this driver station %d - "
+            "upload the firmware from this same version of the repo (buttons will "
+            "not work until then)" % (proto, protocol.PROTOCOL_VERSION))
 
     def _on_beacon_age(self, age):
         self.status.set_beacon_age(age, self.discovery.beacon_fresh())

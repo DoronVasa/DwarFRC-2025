@@ -401,9 +401,29 @@ only makes sure the data is there. `ARCHITECTURE.md` §24.
       tick cost, controller poll, time spent drawing, raw sticks).
       Export: 50 Hz rows, real one-way delays both ways (NTP-style
       offset), `input_age_ms`. Host-tested in `tools/test_latency.py`.
-- [ ] Record a session on the robot showing the lag, and hand the export
-      to the lag session.
-- [ ] Find and fix the lag (§24 lists suspects, unverified).
+- [x] Record a session on the robot showing the lag, and hand the export
+      to the lag session. Two exports (2026-10-19, -23) plus pings.
+- [x] Find and fix the lag - written, `ARCHITECTURE.md` §25. Host-tested
+      in `tools/test_network.py`; the firmware's loop also run on
+      MicroPython 1.24.1 (unix port) with real UDP frames, and the real
+      driver station against the real firmware over loopback.
+      - [x] The robot makes its own WiFi network, "DwarFRC" (`WIFI_MODE`);
+            the phone hotspot is one setting away.
+      - [x] The control tick runs when a fresh frame lands (fallback
+            25 ms); the receive task sleeps on the socket.
+      - [x] Telemetry built and sent a provider at a time; compact JSON;
+            garbage collection right after a tick.
+      - [x] Frames over 100 ms late dropped.
+      - [x] Protocol 2: button presses and releases numbered and repeated
+            in 5 frames, applied once.
+      - [x] Driver station: battery and cradle plots only, redrawn twice a
+            second; PreciseTimer.
+- [ ] On the robot: set `AP_PASSWORD` in `secrets.py`, upload all of
+      `pico/`, join DwarFRC (`docs/SETUP.md` §2, §5), drive, and record an
+      export. §25 "What the next export should show" has the numbers to
+      compare.
+- [ ] Only if that export still shows it: the driver station's control
+      path on its own thread; the controller-read stalls (`poll_ms`).
 
 ### Verified in host-side testing (Phase 3 so far)
 

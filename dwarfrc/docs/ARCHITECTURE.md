@@ -10,7 +10,10 @@ gripper, homing, the safety latch and the routines (§18) - and the RGB
 status LEDs with the controller's lightbar and rumble (§19). The driver
 station's Game option, a simulated FRC match, runs with the robot (§20).
 The driver station exports any stretch of a session to PlotJuggler
-(§22). §14 lists what the rewire changed,
+(§22). The input-lag work (§25) made the robot its own WiFi network,
+ticks it on frame arrival and changed the protocol to version 2 -
+written and host-tested, **not yet run on the robot**. §14 lists what the
+rewire changed,
 and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
 and additions made during implementation are recorded in §10 rather than
@@ -303,7 +306,10 @@ drop-oldest on overflow so a burst can't starve telemetry):
 per the requirement that everything be relative to Pico boot time — the
 PC app is responsible for any wall-clock correlation it wants to do.
 
-**Control** (fixed-rate, proposed **50Hz**, PC→Pico):
+**Control** (fixed-rate, proposed **50Hz**, PC→Pico). Protocol 2 (§25):
+button edges are numbered `events`, each repeated in several frames;
+protocol 1's `actions_pressed` / `actions_released` lists are still read
+when a frame has no `events`.
 ```json
 {
   "type": "control",
@@ -312,10 +318,11 @@ PC app is responsible for any wall-clock correlation it wants to do.
   "enabled": true,
   "drive": {"vx": 0.4, "vy": -0.1, "omega": 0.0},
   "actions_held": ["intake_toggle"],
-  "actions_pressed": [],
-  "actions_released": []
+  "events": [[812, "score", 1], [813, "elevator_l4", 0]]
 }
 ```
+`pc_t_ms` is also how the robot tells a late frame (§25): over
+`FRAME_MAX_LATE_MS` later than the best case, it is dropped.
 
 Format: newline-delimited JSON for all three message kinds. At 50Hz of a
 small dict, JSON encode/decode is trivial for the RP2350 (dual Cortex-M33
@@ -364,6 +371,12 @@ Recorded here rather than left to drift from the code.
   breaks the tie on time, not magnitude: a low sequence arriving after
   more than `WATCHDOG_TIMEOUT_MS` of silence is a new session and
   resyncs; within that window it is stale and is dropped.
+- **Input-lag changes (§25):** the robot hosts its own WiFi network by
+  default (`WIFI_MODE`), ticks when a frame lands instead of every 20 ms,
+  sends telemetry in steps, drops frames more than 100 ms late, and the
+  protocol is version 2 (numbered, repeated button events). §3's
+  discovery and §7's watchdog are unchanged; a late frame counts as no
+  frame.
 - **Enabling has preconditions on the PC side.** The toggle refuses to
   arm without both a live telemetry link and a detected controller, and
   force-disables on link loss, controller disconnect, robot address
@@ -1843,6 +1856,8 @@ method, which counts the fastest downlink as zero.
 
 ### Noticed while adding this - suspects, not findings
 
+Since checked against two exports, and acted on: §25.
+
 Unverified; for the lag session to confirm or rule out with the data:
 
 - **Telemetry is 2.2 KB**, so every message is two IP fragments; losing
@@ -1863,3 +1878,197 @@ Unverified; for the lag session to confirm or rule out with the data:
   on a direction change); `dur_us` shows its cost and its spikes.
 - **WiFi power save** is set off at boot, but nothing checked it took;
   `trace/wifi_pm` now reports the mode in force (0xA11140 = off).
+
+## 25. Input lag: what was measured, what changed (2026-10)
+
+The lag session §24 prepared for. Two exports from the robot, then the
+human's decisions on the plan, then the changes below. **Unverified on
+the robot until the next export** - the host tests, the real firmware on
+MicroPython's unix port with real UDP frames, and the real driver station
+(offscreen) against the real firmware over loopback all agree, but none
+of that is the Pico's radio.
+
+### What the exports showed
+
+| | 2026-10-19, phone hotspot | 2026-10-23, same, laptop tuned |
+|---|---|---|
+| command age when acted on (`input_age_ms`) p50 / p90 / p99 / max | 40 / 99 / 1061 / 2123 ms | 26 / 51 / 77 / 158 ms |
+| stalls over 150 ms in 120 s | 21, two of ~2 s (watchdog tripped 7 times) | none in the window |
+| WiFi PC -> robot p50 / p90 | 21 / 51 ms | 14 / 34 ms |
+| telemetry build + send (`tel_us`), trace (`trace/us`) | 23 ms, 7.4 ms | 23 ms, 7.7 ms |
+| robot loop (`loop_hz`), ticks held 20+ ms | 43 Hz, 20 % | 43 Hz, 20 % |
+| receive task's longest gap (`rx_poll_gap_max_ms`) p50 | 36 ms | 37 ms |
+| DS tick interval mean, share over 45 ms | 31 ms, 22 % | 24 ms, ~10 % |
+| `free_mem` low point | 320 bytes | 1 KB |
+
+"Laptop tuned": on mains, Best performance, the WiFi adapter's power
+saving off, Windows background scanning off (`netsh wlan set autoconfig
+enabled=no`). The stalls also went away while the phone was recording
+video, and the untuned run was not recorded, so which change ended them
+is not known. Pings during the tuned run: the phone answered in 2-4 ms
+throughout, the robot in 4-6 ms with spikes to 131 ms - and **the robot
+alone went silent twice, for ~25 s each** (outside the export's window,
+cause unknown: the phone-to-Pico hop or the Pico itself).
+
+Reading it:
+
+- **The ~2 s stalls were the WiFi, both directions at once** - telemetry
+  stopped reaching the PC while control frames stopped reaching the
+  robot. When it unstuck, four frames came at once and they were the
+  *oldest* ones (the Pico's UDP queue holds four and keeps the first): the
+  robot re-enabled and started homing on 2-second-old commands.
+- **Telemetry held the robot's loop for 30 ms, ten times a second.**
+  Everything else waited: 20 % of ticks started 20-60 ms late, the
+  receive task went unread for 36 ms at a time, and the loop ran at 43 Hz.
+- **Every frame then waited for the next 20 ms tick**, ~10 ms on average.
+- **The driver station drew between ticks.** Its 50 Hz tick came every
+  ~110-150 ms late - after each telemetry message, when Qt repainted the
+  five antialiased plots - on a CoarseTimer, which on Windows lands on a
+  ~16 ms grid. `handler_ms` did not show it: the painting happens after
+  the handler returns.
+
+### What changed
+
+| Problem | Change | Where | Setting |
+|---|---|---|---|
+| stalls, a phone in the path | the robot is the WiFi network; the PC joins it | `comms/link.py` | `WIFI_MODE` "ap" / "sta", `AP_SSID`, `AP_CHANNEL`, `AP_PASSWORD` in secrets.py |
+| acting on 2 s old commands | frames more than 100 ms late are dropped | `control_state.FrameLateness` | `FRAME_MAX_LATE_MS` |
+| a lost frame loses a button press | presses and releases are numbered events, sent in 5 frames, applied once (protocol 2) | `pc/protocol.EdgeEvents`, `ControlState.apply` | `pc/protocol.EDGE_REPEAT`, `EDGE_MAX_AGE_MS` |
+| telemetry holds the loop 30 ms | built, encoded and sent a provider at a time, yielding in between; compact JSON | `telemetry.py` | - |
+| every frame waits for a slot | the control tick runs when a fresh frame lands | `main.TickPacer` | `TICK_ON_FRAME`, `TICK_MIN_GAP_MS`, `TICK_FALLBACK_MS` |
+| the receive task polls | it sleeps on the socket and the datagram wakes it | `comms/link.py` `_readable` | `RX_WAIT_ON_SOCKET` |
+| garbage collection lands anywhere | collected right after a tick when memory is low | `main._collect_garbage` | `GC_COLLECT_BELOW` |
+| DS drawing delays the tick | two plots (battery, cradle), redrawn twice a second, no antialiasing; the others dropped - the human: PlotJuggler made them redundant | `pc/ui/telemetry_view.py` | `REDRAW_MS` |
+| DS timer on a 16 ms grid | `Qt.PreciseTimer` | `pc/app.py` | - |
+
+### The tick runs when a frame lands
+
+`TickPacer` decides, `task_control` waits: as soon as the receive task
+has put a fresh frame in `ControlState` (`ControlState.fresh`, and it
+rings `Link.notify`), the tick runs - never sooner than `TICK_MIN_GAP_MS`
+(5) after the previous one, never later than `TICK_FALLBACK_MS` (25) when
+no frame comes, so the watchdog, the RSL and the sensors run with no
+driver station at all. With the driver station sending, the robot ticks
+at its rate; `loop_hz` follows it. Mechanism code already measured its
+own time between ticks (the arm, the cradle, the debounces), which is
+what makes an uneven tick safe; the one fixed-period gate,
+`MAG_READ_PERIOD_MS`, went from 20 to 15 so a tick at 19 ms still reads
+the magnetometer. `TICK_ON_FRAME = False` brings back the fixed 20 ms
+tick.
+
+The receive task parks on the socket in MicroPython's own IO queue
+(`asyncio.core._io_queue.queue_read`, exactly what its streams do), so a
+datagram wakes it within the scheduler's poll. Checked on MicroPython
+1.24.1. If a firmware update ever broke it, the robot would receive
+nothing and stay disabled; `RX_WAIT_ON_SOCKET = False` goes back to
+polling every `RX_POLL_MS`.
+
+Trace columns: `trace/tick/woke` (1 a frame started the tick, 0 the
+fallback), `trace/tick/gc_us`. `trace/rx_poll_gap_max_ms` is now the gap
+between wake-ups, so it reads the frame spacing (~20 ms) rather than
+starvation; `trace/rx/burst_n` 2+ still means a frame waited. `late_ms` is now measured from when the
+tick was due (the frame's arrival, or the fallback); `loop_overruns`
+counts ticks held more than `TICK_LATE_MS` (10) past that.
+
+### Telemetry in steps
+
+The message is the same - same keys, same values, so the driver station
+and the export needed nothing - but it is encoded one provider at a time
+(`protocol.fields`), with `await asyncio.sleep_ms(0)` after each, and the
+pieces joined into one datagram (`protocol.join_fields`; a key in two
+pieces decodes as the later one, the same rule as `dict.update`). The
+loop is held for one provider at a time instead of the whole message.
+`type`, `seq` and `t_ms` are encoded last, so `t_ms` is when it was sent.
+Values from different providers can now be a tick apart. JSON is compact
+(no spaces), ~8 % fewer bytes. New keys: `tel_block_us` (the longest step
+of the previous message), `gc_count`, `gc_us_max`; the trace carries
+`block_us`. Still 2 KB, still two IP fragments - telemetry only, never
+the control path.
+
+### Late frames
+
+The Pico reads `pc_t_ms` from each frame. Its read time minus that is
+the clocks' offset plus the frame's delay; the least seen is the offset
+plus the best-case delay, so anything above it is time the frame spent
+stuck. Over `FRAME_MAX_LATE_MS` (100) the frame is dropped and counted
+(`rx/late`); with only late frames arriving, the watchdog stops the robot
+as for silence. The least may rise 1 ms/s (`FRAME_DRIFT_MS_PER_S`) for
+crystal drift; a new session (the existing sequence resync) starts the
+measurement again, and so does a frame more than 10 s late
+(`FRAME_RELEARN_LATE_MS`, counted in `rx/relearn`) - no network holds a
+frame that long, so it means the PC's clock moved. No clock sync and
+nothing sent back; frames without a send time (protocol 1) are never
+dropped. `trace/rx/late_ms` is each frame's figure.
+
+### Button events (protocol 2)
+
+```json
+{"type":"control","seq":5821,"pc_t_ms":91820,"enabled":true,
+ "drive":{"vx":0.4,"vy":-0.1,"omega":0.0},"actions_held":["intake_coral"],
+ "events":[[812,"score",1],[813,"elevator_l4",0]]}
+```
+
+`events` replaces `actions_pressed` / `actions_released`: `[number,
+action, 1 pressed | 0 released]`. The driver station numbers every edge
+(numbers only go up) and sends each in `EDGE_REPEAT` (5) frames, never
+once older than `EDGE_MAX_AGE_MS` (100); the robot applies each number
+once (`ControlState.last_eid`, reset with a new session). One lost frame
+used to lose a press; now it takes five in a row, which the watchdog
+would see. A frame with no `events` is read the protocol-1 way, so the
+host tests' and an old driver station's frames still work; the beacon's
+`proto` is 2, and a driver station that sees another number says so in
+its log.
+
+### The robot's own network
+
+`WIFI_MODE = "ap"`: the Pico brings up `AP_SSID` ("DwarFRC", WPA2,
+`AP_PASSWORD` from `secrets.py`, channel `AP_CHANNEL`) and runs its DHCP
+server; it is 192.168.4.1, the PC gets an address from it, the beacon goes
+to 192.168.4.255. Everything above the socket is unchanged - discovery,
+the manual address, the sequence rules. No password of 8+ characters and
+the network does not start, with an ERROR in the log every 10 s: an open
+network would let anyone nearby drive the robot. The task supervises the
+network and brings it up again if it ever drops. Telemetry: `wifi` (up),
+`wifi_clients` (devices joined); `wifi_rssi` is null - the PC is the one
+to ask. `"sta"` is the phone hotspot exactly as before. Joining from
+Windows, and making the network Private so the firewall lets telemetry
+in: `docs/SETUP.md` §2 and §5.
+
+### Not done
+
+- **The driver station's control path on its own thread** (step 2 of the
+  plan): only if the next export still shows its tick held up.
+- **The controller read stalls** (`ds/tick/poll_ms` up to 276 ms, then
+  66 ms) - unexplained; a wired controller was the planned test, but the
+  controller was never on Bluetooth.
+- **The robot's ~25 s silences** in the 2026-10-23 pings - outside the
+  export, so nothing to go on. If they recur on the robot's own network,
+  the robot's log (`wifi`, `wifi_clients`) will say whether its network
+  went down.
+- Telemetry stays 2 KB, and fragmented.
+
+### What the next export should show
+
+On the robot's own network, driving normally: `trace/tick/input_age_ms`
+around the WiFi delay plus 0-5 ms (median under 15 ms), `trace/tick/woke`
+1 on nearly every tick, `trace/tick/late_ms` mostly 0, `loop_hz` ~50,
+`tel_block_us` a few ms instead of `tel_us` 23 ms in one block,
+`ds/tick/interval_ms` close to 20, and `rx/late` 0 unless the WiFi stalled.
+
+### Files
+
+```
+pico/main.py               # TickPacer, task_control, _collect_garbage, trace columns
+pico/telemetry.py          # send_snapshot / send_trace in steps
+pico/comms/link.py         # the robot's own network, waking on the socket, notify
+pico/comms/protocol.py     # dumps/fields/join_fields, events
+pico/control_state.py      # FrameLateness, events, fresh
+pico/constants.py          # WIFI_MODE, AP_*, TICK_*, RX_WAIT_ON_SOCKET, GC_*, FRAME_*
+pico/secrets.example.py    # AP_PASSWORD
+pc/protocol.py             # protocol 2, EdgeEvents, beacon_proto
+pc/network/link.py         # sends events
+pc/network/discovery.py    # protocolMismatch
+pc/ui/telemetry_view.py    # two plots, slow redraw
+pc/app.py                  # PreciseTimer, the mismatch warning
+tools/test_network.py      # host tests for all of the above
+```

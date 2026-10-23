@@ -11,15 +11,31 @@ clock.
 
 # --------------------------------------------------------------- identity
 DEVICE_ID = "dwarfrc-pico"
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2               # 2: button events (ARCHITECTURE.md section 25)
 
 # --------------------------------------------------------------- wifi
+# "ap": the robot makes its own WiFi network, AP_SSID, and the PC joins
+# it - one hop through the air instead of two, and no phone in between
+# (ARCHITECTURE.md section 25, docs/SETUP.md section 2). The robot is
+# always 192.168.4.1 on it. "sta": the robot joins WIFI_SSID (the phone
+# hotspot), as before.
+WIFI_MODE = "ap"
+AP_SSID = "DwarFRC"
+# 2.4 GHz channel 1, 6 or 11 - try another if a crowded room makes it lag.
+AP_CHANNEL = 6
 # Credentials live in secrets.py (gitignored). See secrets.example.py.
 try:
     from secrets import WIFI_SSID, WIFI_PASSWORD
 except ImportError:  # pragma: no cover - first-run convenience
     WIFI_SSID = "CHANGE_ME"
     WIFI_PASSWORD = "CHANGE_ME"
+# The robot's own network's password, 8+ characters. No default on
+# purpose: anyone who joins can drive the robot. Without it, the network
+# does not start and the log says why.
+try:
+    from secrets import AP_PASSWORD
+except ImportError:
+    AP_PASSWORD = None
 
 WIFI_HOSTNAME = "dwarfrc"
 # Power save off: the CYW43 default (PM_POWERSAVE) parks the radio between
@@ -38,15 +54,41 @@ DISCOVERY_PORT = 5802    # PC listens    <- Pico broadcasts beacons
 
 # --------------------------------------------------------------- rates
 CONTROL_LOOP_HZ = 50
-CONTROL_LOOP_PERIOD_MS = 20      # scheduler tick + failsafe evaluation
+CONTROL_LOOP_PERIOD_MS = 20      # the fixed tick, when TICK_ON_FRAME is False
+# The control tick runs the moment a fresh control frame arrives, not at
+# the next 20 ms slot - that wait was 10 ms of input lag on average
+# (ARCHITECTURE.md section 25). False: the fixed 50 Hz tick, as before.
+TICK_ON_FRAME = True
+TICK_MIN_GAP_MS = 5              # never two ticks closer than this
+TICK_FALLBACK_MS = 25            # no fresh frame this long: tick anyway (failsafe, RSL, sensors)
+TICK_LATE_MS = 10                # a tick held longer than this past its time counts in loop_overruns
 TELEMETRY_PERIOD_MS = 100        # 10Hz snapshot
 BEACON_PERIOD_MS = 1000          # ~1Hz discovery broadcast
-RX_POLL_MS = 2                   # UDP drain interval
+# The receive task sleeps on the socket and the datagram wakes it.
+# False: it polls every RX_POLL_MS instead - the fallback if a firmware
+# update ever breaks the wake (the robot would never see a frame, and so
+# stay disabled).
+RX_WAIT_ON_SOCKET = True
+RX_POLL_MS = 2                   # UDP drain interval, polling only
+# Garbage collection runs right after a tick once free memory falls under
+# this, instead of wherever an allocation runs out (mid-receive). The heap
+# is ~340 KB and the firmware allocates ~0.45 MB/s, so about twice a second.
+GC_COLLECT_BELOW = 48 * 1024
 
 # --------------------------------------------------------------- failsafe
 # ~12 missed control frames at 50Hz. Generous for hotspot jitter, still
 # far below "operator notices the robot kept moving".
 WATCHDOG_TIMEOUT_MS = 250
+# A control frame that arrives this much later than the best case is
+# dropped - acting on a stale command is worse than not acting (a stalled
+# radio once delivered frames 2 s old). Measured on the Pico from the PC's
+# send time in the frame (control_state.FrameLateness). The best case may
+# rise FRAME_DRIFT_MS_PER_S, for clock drift (~0.05 ms/s); a frame later
+# than FRAME_RELEARN_LATE_MS is not a network, it is the PC's clock moving,
+# and the measurement starts again.
+FRAME_MAX_LATE_MS = 100
+FRAME_DRIFT_MS_PER_S = 1.0
+FRAME_RELEARN_LATE_MS = 10000
 # Hardware watchdog. Deliberately much longer than the software one: it
 # exists only to recover from an outright firmware hang, never as the
 # primary safety mechanism. Motors default off at boot, so a reset is safe.
@@ -253,7 +295,7 @@ WHEEL_BASE_M = None
 # --------------------------------------------------------------- magnetometer
 MAG_ENABLED = True
 MAG_WHO_AM_I = 0xC4
-MAG_READ_PERIOD_MS = 20          # every control tick
+MAG_READ_PERIOD_MS = 15          # every control tick (they are ~20 ms apart, not exactly)
 MAG_STALE_MS = 300               # no good sample in this long -> unhealthy
 
 # Heading sign and zero. The magnetic vector rotates opposite to the

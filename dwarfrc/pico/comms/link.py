@@ -1,8 +1,9 @@
 """
 WiFi + UDP link.
 
-Owns: the WLAN interface, the control socket, the discovery beacon, and
-the outbound telemetry/log path.
+Owns: the WLAN interface - the robot's own network (WIFI_MODE "ap", the
+default) or a network it joins (the phone hotspot, "sta") - the control
+socket, the discovery beacon, and the outbound telemetry/log path.
 
 Does NOT own: any decision about motors. On receipt of a control frame it
 updates the shared ControlState and nothing else. That restriction is the
@@ -16,6 +17,23 @@ except ImportError:  # MicroPython < 1.21
 
 import network
 import socket
+
+# MicroPython's scheduler parks a task on a socket until it is readable -
+# what its own streams do (asyncio/stream.py). CPython (host tests) has no
+# such module, and the receive task polls there instead.
+try:
+    from asyncio import core as _aio_core
+except ImportError:
+    try:
+        from uasyncio import core as _aio_core
+    except ImportError:
+        _aio_core = None
+_IO_QUEUE = getattr(_aio_core, "_io_queue", None)
+
+
+def _readable(sock):
+    """Await this to sleep until sock has a datagram (MicroPython only)."""
+    yield _IO_QUEUE.queue_read(sock)
 
 import constants
 from clock import now_ms
@@ -50,6 +68,9 @@ class Link:
         self.tx_errors = 0
         self.last_tx_bytes = 0
         self._connect_attempts = 0
+        # Set by main.py: rung when a drain leaves a fresh control frame in
+        # ControlState, so the control tick runs now (main.TickPacer).
+        self.notify = None
         # Latency diagnostics (constants TRACE_*): one row per control
         # frame read, and how evenly this task got to run.
         self.rx_trace = []
@@ -113,19 +134,96 @@ class Link:
         self.connected = True
         self._log("INFO", "wifi up ip=%s bcast=%s" % (self.ip, self.broadcast_ip))
 
+    def _power_save_off(self):
+        if not constants.WIFI_POWER_SAVE:
+            try:
+                self.wlan.config(pm=0xA11140)  # CYW43 PM_NONE
+            except Exception:
+                pass
+
+    # ------------------------------------------------- the robot's own network
+    def _ap_up(self):
+        try:
+            return bool(self.wlan.active()) and self.wlan.ifconfig()[0] not in ("", "0.0.0.0")
+        except Exception:
+            return False
+
+    def _ap_start(self):
+        wlan = self.wlan
+        try:
+            wlan.config(essid=constants.AP_SSID, password=constants.AP_PASSWORD,
+                        channel=constants.AP_CHANNEL)
+        except Exception:
+            # Older firmware names them ssid and key.
+            wlan.config(ssid=constants.AP_SSID, key=constants.AP_PASSWORD,
+                        channel=constants.AP_CHANNEL)
+        wlan.active(True)
+        self._power_save_off()
+
+    async def _task_access_point(self):
+        """WIFI_MODE "ap": the robot is the network and the PC joins it -
+        one hop through the air instead of two, and no phone in between
+        (ARCHITECTURE.md section 25). Brought up, then supervised: if it
+        ever goes down it is brought up again."""
+        self.wlan = network.WLAN(network.AP_IF)
+        password = constants.AP_PASSWORD or ""
+        if len(password) < 8:
+            # WPA2 needs 8+ characters. Not starting at all is louder than
+            # an open network anyone nearby could drive the robot on.
+            while True:
+                self._log("ERROR", "own network not started: set AP_PASSWORD (8+ "
+                                   "characters) in secrets.py - docs/SETUP.md section 2")
+                await asyncio.sleep_ms(constants.WIFI_BACKOFF_MS[-1])
+        backoff = constants.WIFI_BACKOFF_MS
+        while True:
+            if self.connected:
+                if not self._ap_up():
+                    self.connected = False
+                    self._log("WARN", "own network went down - restarting it")
+                    continue
+                await asyncio.sleep_ms(constants.WIFI_POLL_MS * 4)
+                continue
+            try:
+                self._ap_start()
+            except Exception as e:
+                self._log("ERROR", "own network failed to start: %r" % e)
+            waited = 0
+            while not self._ap_up() and waited < constants.WIFI_CONNECT_TIMEOUT_MS:
+                await asyncio.sleep_ms(constants.WIFI_POLL_MS)
+                waited += constants.WIFI_POLL_MS
+            if self._ap_up():
+                self._on_connected()
+                self._connect_attempts = 0
+                self._log("INFO", "own network \"%s\" up on channel %d - join it from the PC"
+                          % (constants.AP_SSID, constants.AP_CHANNEL))
+            else:
+                delay = backoff[min(self._connect_attempts, len(backoff) - 1)]
+                self._connect_attempts += 1
+                self._log("WARN", "own network did not come up - retry in %dms" % delay)
+                try:
+                    self.wlan.active(False)
+                except Exception:
+                    pass
+                await asyncio.sleep_ms(delay)
+
+    # ---------------------------------------------------- a joined network
     async def task_wifi(self):
-        """Connect, then supervise. Retries with backoff, forever."""
+        """Bring the network up, then supervise it, forever."""
+        if constants.WIFI_MODE == "ap":
+            await self._task_access_point()
+            return
+        await self._task_station()
+
+    async def _task_station(self):
+        """WIFI_MODE "sta": join WIFI_SSID (the phone hotspot). Connect,
+        then supervise. Retries with backoff, forever."""
         self.wlan = network.WLAN(network.STA_IF)
         self.wlan.active(True)
         try:
             self.wlan.config(hostname=constants.WIFI_HOSTNAME)
         except Exception:
             pass
-        if not constants.WIFI_POWER_SAVE:
-            try:
-                self.wlan.config(pm=0xA11140)  # CYW43 PM_NONE
-            except Exception:
-                pass
+        self._power_save_off()
 
         backoff = constants.WIFI_BACKOFF_MS
         while True:
@@ -155,6 +253,14 @@ class Link:
                 await asyncio.sleep_ms(delay)
 
     # --------------------------------------------------------- receive
+    async def _idle(self):
+        """Wait for the next datagram: asleep on the socket, so a frame is
+        read the moment it lands - or, without that, a short poll."""
+        if constants.RX_WAIT_ON_SOCKET and _IO_QUEUE is not None:
+            await _readable(self.sock)
+        else:
+            await asyncio.sleep_ms(constants.RX_POLL_MS)
+
     async def task_receive(self):
         """Drain the control socket. Never blocks the loop."""
         while True:
@@ -190,21 +296,26 @@ class Link:
                     self._trace_rx(t, ctl, accepted, drained)
             if drained > self.rx_burst_max:
                 self.rx_burst_max = drained
-            await asyncio.sleep_ms(constants.RX_POLL_MS)
+            if self.state.fresh and self.notify is not None:
+                self.notify()
+            await self._idle()
 
     # ------------------------------------------------------ diagnostics
-    RX_COLS = ("t_ms", "seq", "pc_t_ms", "accepted", "burst_n")
+    RX_COLS = ("t_ms", "seq", "pc_t_ms", "accepted", "burst_n", "late_ms")
 
     def _trace_rx(self, t, ctl, accepted, n):
         """One row per control frame read: when, which, the PC's send time,
-        whether it was used, and its place in this drain (2+ = it queued
-        behind another - it waited for this task)."""
+        whether it was used, its place in this drain (2+ = it queued behind
+        another - it waited for this task) and how much later than the best
+        case it came (over FRAME_MAX_LATE_MS: dropped)."""
         if not constants.TRACE_ENABLED:
             return
         if len(self.rx_trace) >= constants.TRACE_RX_ROWS:
             self.rx_trace.pop(0)
             self.rx_trace_dropped += 1
-        self.rx_trace.append([t, ctl["seq"], int(ctl["pc_t_ms"]), 1 if accepted else 0, n])
+        late = self.state.last_late_ms
+        self.rx_trace.append([t, ctl["seq"], int(ctl["pc_t_ms"]), 1 if accepted else 0, n,
+                              None if late is None else round(late)])
 
     def wifi_pm(self):
         try:
@@ -233,7 +344,15 @@ class Link:
         if self.sock is None or addr is None:
             return False
         try:
-            data = protocol.encode(msg)
+            return self._send_bytes(protocol.encode(msg), addr)
+        except Exception:
+            self.tx_errors += 1
+            return False
+
+    def _send_bytes(self, data, addr):
+        if self.sock is None or addr is None:
+            return False
+        try:
             self.sock.sendto(data, addr)
             self.last_tx_bytes = len(data)
             return True
@@ -243,6 +362,10 @@ class Link:
 
     def send_to_pc(self, msg):
         return self._sendto(msg, self.state.pc_addr)
+
+    def send_bytes_to_pc(self, data):
+        """An already-encoded message (telemetry.py builds it in pieces)."""
+        return self._send_bytes(data, self.state.pc_addr)
 
     async def task_beacon(self):
         """Broadcast presence so the PC never needs a hardcoded IP."""
@@ -254,7 +377,21 @@ class Link:
             await asyncio.sleep_ms(constants.BEACON_PERIOD_MS)
 
     # ----------------------------------------------------------- status
+    def clients(self):
+        """How many devices have joined the robot's own network (None when
+        it joined one instead)."""
+        if constants.WIFI_MODE != "ap":
+            return None
+        try:
+            return len(self.wlan.status("stations"))
+        except Exception:
+            return None
+
     def rssi(self):
+        """Signal strength of the joined network; None on the robot's own
+        network, where the PC is the one to ask."""
+        if constants.WIFI_MODE == "ap":
+            return None
         try:
             return self.wlan.status("rssi")
         except Exception:

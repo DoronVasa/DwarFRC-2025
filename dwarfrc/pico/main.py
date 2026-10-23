@@ -7,12 +7,13 @@ heard from the PC yet" identically to "PC went away". There is no window
 in which a stale or absent link leaves outputs live.
 
 Tasks:
-  task_wifi       connect + supervise, backoff retry, forever
-  task_receive    drain UDP, update ControlState only
+  task_wifi       bring up the robot's own network (or join one), forever
+  task_receive    sleep on the socket, drain UDP, update ControlState only
   task_beacon     1Hz discovery broadcast
-  task_telemetry  10Hz snapshot
+  task_telemetry  10Hz snapshot, sent in steps
   task_logs       drain the log queue, rate-limited
-  control_loop    50Hz: failsafe -> scheduler -> hardware WDT feed
+  task_control    on each fresh frame (fallback 25 ms): failsafe ->
+                  scheduler -> hardware WDT feed (TickPacer)
 """
 
 try:
@@ -37,6 +38,48 @@ import routines
 from commands.routine import check_routines
 from robot_container import RobotContainer
 from telemetry import Telemetry
+
+
+class TickPacer:
+    """When the next control tick runs (ARCHITECTURE.md section 25).
+
+    TICK_ON_FRAME: as soon as a fresh control frame is in ControlState -
+    the operator's command reaches the motors without waiting for a slot -
+    but never sooner than TICK_MIN_GAP_MS after the last tick, and never
+    later than TICK_FALLBACK_MS, so with no frames (no PC, a WiFi drop)
+    the watchdog, the RSL and the sensors still run. Otherwise a fixed
+    CONTROL_LOOP_PERIOD_MS cadence, as before.
+
+    Pure timing, no asyncio: plan() says how long to wait, ticked() is
+    told when the tick ran. Mechanism code measures its own time between
+    ticks, so it does not care which.
+    """
+
+    def __init__(self, on_frame=None):
+        self.on_frame = constants.TICK_ON_FRAME if on_frame is None else on_frame
+        self.last = None              # start of the previous tick
+        self.next_fixed = None        # the fixed cadence's next slot
+
+    def plan(self, now, fresh, frame_ms):
+        """(wait_ms, wake_on_frame, target). wait_ms <= 0: tick now; target
+        is when this tick was due, for its lateness. wake_on_frame: a frame
+        arriving during the wait should cut it short."""
+        if self.last is None:
+            return 0, False, now
+        if not self.on_frame:
+            return self.next_fixed - now, False, self.next_fixed
+        if fresh:
+            earliest = self.last + constants.TICK_MIN_GAP_MS
+            due = earliest if frame_ms is None else max(earliest, frame_ms)
+            return earliest - now, False, due
+        due = self.last + constants.TICK_FALLBACK_MS
+        return due - now, True, due
+
+    def ticked(self, start, target):
+        self.last = start
+        nxt = target + constants.CONTROL_LOOP_PERIOD_MS
+        # Behind by a whole period: resync rather than spiral.
+        self.next_fixed = nxt if nxt > start else start + constants.CONTROL_LOOP_PERIOD_MS
 
 
 class Robot:
@@ -65,6 +108,8 @@ class Robot:
         self._loop_overruns = 0
         self.tick_trace = []          # latency diagnostics, see _trace_tick
         self.tick_trace_dropped = 0
+        self.gc_count = 0             # collections run by _collect_garbage
+        self.gc_us_max = 0            # the longest since the last snapshot
 
         self._register_telemetry()
 
@@ -77,6 +122,7 @@ class Robot:
             "link_ok": not self.watchdog.tripped,
             "wifi": self.link.connected,
             "wifi_rssi": self.link.rssi(),
+            "wifi_clients": self.link.clients(),
             "rsl_on": self.signal_light.lit if self.signal_light else None,
         })
         t.add_provider(lambda: {
@@ -94,15 +140,23 @@ class Robot:
                 "ok": self.state.frames_rx,
                 "invalid": self.state.frames_invalid,
                 "stale": self.state.frames_stale_dropped,
+                "late": self.state.frames_late_dropped,
+                "relearn": self.state.lateness.relearns,
                 "tx_err": self.link.tx_errors,
             },
             "battery_v": self.read_battery(),
             "wdt_trips": self.watchdog.trip_count,
         })
+        t.add_provider(self._gc_values)
         t.add_trace_provider(self.link.diagnostics)
         t.add_trace_provider(self._trace_values)
         t.add_provider(self.container.telemetry_data)
         t.add_provider(self.scheduler.telemetry)
+
+    def _gc_values(self):
+        data = {"gc_count": self.gc_count, "gc_us_max": self.gc_us_max}
+        self.gc_us_max = 0
+        return data
 
     def read_battery(self):
         """Pack voltage from the INA226's VBUS (it taps the pack directly)."""
@@ -218,12 +272,13 @@ class Robot:
     TICK_COLS = ("t_ms", "late_ms", "dur_us", "seq", "pc_t_ms", "age_ms",
                  "enabled", "vx", "vy", "omega", "duty_fl", "duty_fr",
                  "duty_bl", "duty_br", "elevator_pos", "elevator_speed",
-                 "arm_angle")
+                 "arm_angle", "woke", "gc_us")
 
-    def _trace_tick(self, start_ms, late_ms, dur_us):
+    def _trace_tick(self, start_ms, late_ms, dur_us, woke=0, gc_us=0):
         """One row per control tick: when it ran, how late, how long, which
-        control frame it acted on (seq, and the PC's send time of it) and
-        what it commanded. Never raises into the loop."""
+        control frame it acted on (seq, and the PC's send time of it), what
+        it commanded, what started it (1 a frame, 0 the fallback timer) and
+        any garbage collection right after it. Never raises into the loop."""
         if not constants.TRACE_ENABLED:
             return
         try:
@@ -241,7 +296,8 @@ class Robot:
                    round(self.state.omega, 3)] + duty + [
                    el.position() if el is not None else None,
                    round(el.speed, 2) if el is not None else None,
-                   None if arm is None or arm.angle is None else round(arm.angle, 1)]
+                   None if arm is None or arm.angle is None else round(arm.angle, 1),
+                   woke, gc_us]
         except Exception:
             return
         if len(self.tick_trace) >= constants.TRACE_TICK_ROWS:
@@ -255,12 +311,50 @@ class Robot:
         self.tick_trace = []
         return data
 
-    async def task_control(self):
-        period = constants.CONTROL_LOOP_PERIOD_MS
-        next_tick = now_ms()
+    async def _wait_for_tick(self, pacer, ready):
+        """Until the next tick is due; returns when it was due."""
         while True:
+            wait, on_frame, target = pacer.plan(
+                now_ms(), self.state.fresh, self.state.last_rx_ms)
+            if wait <= 0:
+                return target
+            if not on_frame:
+                await asyncio.sleep_ms(wait)
+                continue
+            # Nothing new yet: sleep until a frame rings or the fallback
+            # tick is due, whichever is first.
+            ready.clear()
+            try:
+                await asyncio.wait_for_ms(ready.wait(), wait)
+            except asyncio.TimeoutError:
+                pass
+
+    def _collect_garbage(self):
+        """Collect now, right after a tick, rather than wherever an
+        allocation happens to run out - mid-receive or mid-telemetry."""
+        mem_free = getattr(gc, "mem_free", None)
+        if mem_free is None or mem_free() >= constants.GC_COLLECT_BELOW:
+            return 0
+        start = ticks_us()
+        gc.collect()
+        took = us_since(start)
+        self.gc_count += 1
+        self.gc_us_max = max(self.gc_us_max, took)
+        return took
+
+    async def task_control(self):
+        pacer = TickPacer()
+        ready = asyncio.Event()
+        # comms rings this when a fresh frame is in ControlState.
+        self.link.notify = ready.set
+        while True:
+            target = await self._wait_for_tick(pacer, ready)
             start_ms = now_ms()
-            late_ms = start_ms - next_tick     # how long other tasks held the loop
+            late_ms = max(0, start_ms - target)   # how long other tasks held the loop
+            woke = 1 if self.state.fresh else 0     # 1: a frame started it, 0: the timer
+            self.state.fresh = False
+            if late_ms > constants.TICK_LATE_MS:
+                self._loop_overruns += 1
             start_us = ticks_us()
             try:
                 self.control_tick()
@@ -273,15 +367,10 @@ class Robot:
 
             if self.wdt:
                 self.wdt.feed()
-            self._trace_tick(start_ms, late_ms, us_since(start_us))
-
-            next_tick += period
-            sleep = next_tick - now_ms()
-            if sleep < 0:
-                self._loop_overruns += 1
-                next_tick = now_ms()   # resync rather than spiral
-                sleep = 0
-            await asyncio.sleep_ms(sleep)
+            dur_us = us_since(start_us)
+            gc_us = self._collect_garbage()
+            self._trace_tick(start_ms, late_ms, dur_us, woke, gc_us)
+            pacer.ticked(start_ms, target)
 
     async def task_status_lights(self):
         """Redraw the status LEDs every STATUS_LED_PERIOD_MS - the control
