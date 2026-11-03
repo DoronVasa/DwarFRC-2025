@@ -98,24 +98,52 @@ class HoldCommand(Command):
         self.arm.control()
 
 
-class ReverseGripperCommand(Command):
-    """R1 held: the gripper runs OUT at GRIPPER_EJECT_SPEED in any state -
-    for a coral the state machine does not know is there. It requires
-    nothing, so it never interrupts the routine, homing or Hold that owns
-    the scoring end (and is never blocked by one): it overrides only the
-    gripper's output, re-asserted every tick in case a command stopped
-    the gripper meanwhile. Released, the gripper goes back to what that
-    command asked for. The state does not change."""
+class GripperOverrideCommand(Command):
+    """Held: the gripper runs one way in any state, whatever the state
+    machine thinks. It requires nothing, so it never interrupts the
+    routine, homing or Hold that owns the scoring end (and is never
+    blocked by one): it overrides only the gripper's output, re-asserted
+    every tick in case a command stopped the gripper meanwhile. Released,
+    the gripper goes back to what that command asked for. The state does
+    not change. Subclasses say which way and how fast."""
 
-    def __init__(self, gripper):
-        Command.__init__(self, (), name="ReverseGripper")
+    direction = 1
+    speed_constant = None
+
+    def __init__(self, gripper, name):
+        Command.__init__(self, (), name=name)
         self.gripper = gripper
 
     def execute(self):
-        self.gripper.set_override(-max(0.0, min(1.0, constants.GRIPPER_EJECT_SPEED)))
+        # Read every tick, so a constant patched at the REPL takes effect.
+        speed = max(0.0, min(1.0, getattr(constants, self.speed_constant)))
+        self.gripper.set_override(self.direction * speed, self.name)
 
     def end(self, interrupted):
-        self.gripper.set_override(None)
+        self.gripper.set_override(None, self.name)
+
+
+class ReverseGripperCommand(GripperOverrideCommand):
+    """R1 held: the gripper runs OUT at GRIPPER_EJECT_SPEED - for a coral
+    the state machine does not know is there."""
+
+    direction = -1
+    speed_constant = "GRIPPER_EJECT_SPEED"
+
+    def __init__(self, gripper):
+        GripperOverrideCommand.__init__(self, gripper, "ReverseGripper")
+
+
+class ForwardGripperCommand(GripperOverrideCommand):
+    """L3 held: the gripper runs IN - its normal direction, the way the
+    handoff turns it - at GRIPPER_FORWARD_SPEED, whatever a routine or
+    pose is asking for (the human, 2026-11)."""
+
+    direction = 1
+    speed_constant = "GRIPPER_FORWARD_SPEED"
+
+    def __init__(self, gripper):
+        GripperOverrideCommand.__init__(self, gripper, "ForwardGripper")
 
 
 class RequestCommand(Command):

@@ -11,8 +11,8 @@ status LEDs with the controller's lightbar and rumble (§19). The driver
 station's Game option, a simulated FRC match, runs with the robot (§20).
 The driver station exports any stretch of a session to PlotJuggler
 (§22). The input-lag work (§25) made the robot its own WiFi network,
-ticks it on frame arrival and changed the protocol to version 2 -
-written and host-tested, **not yet run on the robot**. §14 lists what the
+ticks it on frame arrival and changed the protocol to version 2 - it runs
+on the robot (the human, 2026-11). §14 lists what the
 rewire changed,
 and `ROADMAP.md` Phase 3 is that work in order. The
 design below was confirmed by the human before implementation. Deviations
@@ -1226,6 +1226,7 @@ over it shaded it into false flags (the human's request, 2026-10).
 | D-pad right | `force_handoff` | any state, also while disabled (since 2026-10, §21) |
 | D-pad left | `reset_state` (force EMPTY) | any state, also while disabled |
 | R1 (held) | `reverse_gripper` | the gripper out at `GRIPPER_EJECT_SPEED`, in any state |
+| L3 (held - the left stick's click) | `forward_gripper` | the gripper in at `GRIPPER_FORWARD_SPEED`, in any state (the human, 2026-11) |
 | L2 / L1 (held) | `intake_coral` / `unjam_coral` | moved from R2/R1 by the human after the first drive test |
 | R3 | `toggle_field_oriented` | moved here by the spec; the robot boots robot-oriented since 2026-10 (`FIELD_ORIENTED_DEFAULT`) |
 
@@ -1239,6 +1240,14 @@ never interrupts the routine, homing or Hold that owns the scoring end -
 it overrides only the gripper's output (`Gripper.set_override`), and on
 release the gripper returns to the speed that command last asked for.
 The state does not change, and it does nothing while disabled.
+
+**L3, the same in the other direction** (asked for by the human,
+2026-11): while L3 is held the gripper runs in - its normal direction, the
+way the handoff turns it - at `GRIPPER_FORWARD_SPEED`, the same way as R1:
+any state, on top of any routine (a score's push-out included), nothing
+else changes. Both are `GripperOverrideCommand`s; the gripper keeps their
+overrides in press order, so with both held **the one pressed last
+wins**, and letting go of it hands the gripper to the other.
 
 **Force CORAL_IN_GRIPPER** is force EMPTY's twin: for a handoff that
 "failed" but grabbed the coral anyway, or a coral loaded by hand. Pressed
@@ -1405,8 +1414,8 @@ and asked for no change to these.
    before it, and the homing that runs first after a re-enable mid-handoff.
 3. **Disabled is always the rainbow**, a latched elevator fault included -
    the DS shows the fault, and the LEDs turn orange on enable.
-4. **R1's gripper override has no colour of its own**: the LEDs keep
-   showing the state.
+4. **R1's (and L3's) gripper override has no colour of its own**: the
+   LEDs keep showing the state.
 5. **The rumble starts when the cradle flags the coral**, 300 ms before
    the handoff routine itself starts.
 6. **The two LEDs always show the same thing**: the shared red register
@@ -1882,11 +1891,12 @@ Unverified; for the lag session to confirm or rule out with the data:
 ## 25. Input lag: what was measured, what changed (2026-10)
 
 The lag session §24 prepared for. Two exports from the robot, then the
-human's decisions on the plan, then the changes below. **Unverified on
-the robot until the next export** - the host tests, the real firmware on
+human's decisions on the plan, then the changes below. **Running on the
+robot, reported working by the human (2026-11)**; no export of it yet, so
+the numbers in "What the next export should show" are still to be
+checked. Before the robot: the host tests, the real firmware on
 MicroPython's unix port with real UDP frames, and the real driver station
-(offscreen) against the real firmware over loopback all agree, but none
-of that is the Pico's radio.
+(offscreen) against the real firmware over loopback.
 
 ### What the exports showed
 
