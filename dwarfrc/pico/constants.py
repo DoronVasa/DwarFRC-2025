@@ -440,8 +440,8 @@ ELEVATOR_MOVE_TIMEOUT_MS = 8000  # a routine step slower than this faults (bench
 HOMING_SPEED = 1
 HOMING_ARM_ANGLE = 180            # arm while homing, robot EMPTY
 HOMING_ARM_ANGLE_WITH_CORAL = 90 # arm while homing, coral possibly held
-HOMING_CURRENT_A = 0.8
-HOMING_CURRENT_MS = 20
+HOMING_CURRENT_A = 0.7
+HOMING_CURRENT_MS = 80
 HOMING_TIMEOUT_MS = 10000        # no spike by then: fault
 
 # --------------------------------------------------------------- safety

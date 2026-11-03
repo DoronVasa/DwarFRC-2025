@@ -35,10 +35,10 @@ from commands.routine import HOME, Pose, Routine, Step
 POSES = {
     "EMPTY":            Pose(elevator=3,  arm=180),
     "CORAL_IN_GRIPPER": Pose(elevator=6,  arm=85),
-    "L1":               Pose(elevator=12, arm=80),     
-    "L2":               Pose(elevator=5, arm=25),     
-    "L3":               Pose(elevator=20, arm=25),
-    "L4":               Pose(elevator=46, arm=15),  
+    "L1":               Pose(elevator=14, arm=80),     
+    "L2":               Pose(elevator=9, arm=25),     
+    "L3":               Pose(elevator=27, arm=25),
+    "L4":               Pose(elevator=46, arm=5),  
 }
 
 # Speed of a plain pose-to-pose move (0..1).
@@ -62,13 +62,13 @@ HANDOFF = Routine("handoff", [
 SCORE = {
     "L1": Routine("score L1", [Step(gripper=-1.0, time_ms=1000)]),
     "L2": Routine("score L2", [
-    Step(elevator=3, elevator_speed=0.5, arm=35, arm_speed=0.6),
+    Step(elevator=3, elevator_speed=0.5, arm=32, arm_speed=0.6),
     Step(gripper=-1.0, time_ms=400),
     Step(arm=90, arm_speed=1.0, time_ms=200),
     Step(gripper=0.0),
     ]),
     "L3": Routine("score L3", [
-    Step(elevator=18, elevator_speed=0.5, arm=35, arm_speed=0.6),
+    Step(elevator=21, elevator_speed=0.5, arm=32, arm_speed=0.6),
     Step(gripper=-1.0, time_ms=400),
     Step(arm=90, arm_speed=1.0, time_ms=200),
     Step(gripper=0.0),
@@ -81,4 +81,5 @@ SCORE = {
     ]),
     
 }
+
 
