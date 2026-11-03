@@ -32,6 +32,7 @@
     "dpad_right": "force_handoff",
     "dpad_down": "home_elevator",
     "r1": "reverse_gripper",
+    "l3": "forward_gripper",
     "cross": "elevator_l1",
     "circle": "elevator_l2",
     "square": "elevator_l3",

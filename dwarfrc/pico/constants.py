@@ -482,6 +482,10 @@ GRIPPER_HOLD_SPEED = 0.0
 # whatever the scoring end is doing - for a coral the state machine does not
 # know is there. Nothing else changes: not the state, not the elevator.
 GRIPPER_EJECT_SPEED = 1.0
+# L3 held: the gripper runs IN - its normal direction, as in the handoff -
+# at this speed (0..1), the same way: any state, on top of whatever is
+# running, nothing else changes. Both held: the one pressed last wins.
+GRIPPER_FORWARD_SPEED = 1.0
 
 # --------------------------------------------------------------- handoff
 # Cradle flags a coral -> the pickup reverse runs -> HANDOFF_DELAY_MS after
@@ -596,6 +600,7 @@ SPEED_FRACTIONS = (
     "PICKUP_REVERSE_INTAKE_SPEED", "PICKUP_REVERSE_STRAIGHTINATOR_SPEED",
     "UNJAM_INTAKE_SPEED", "UNJAM_STRAIGHTINATOR_SPEED",
     "HOMING_SPEED", "ELEVATOR_MIN_DRIVE", "GRIPPER_EJECT_SPEED",
+    "GRIPPER_FORWARD_SPEED",
 )
 
 

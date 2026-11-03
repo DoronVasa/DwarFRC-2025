@@ -75,9 +75,8 @@ with a tuning fix proposed. **Input lag (2026-10, `ARCHITECTURE.md`
 PC joins (no phone hotspot; `docs/SETUP.md` §2 and §5), acts on a control
 frame the moment it lands, sends telemetry in steps, drops frames over
 100 ms late, and repeats button presses (protocol 2 - the firmware and the
-driver station must come from the same checkout). Written and tested on
-the host, on MicroPython's unix port and against the real driver station
-over loopback - **not yet on the robot**. `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
+driver station must come from the same checkout). Runs on the robot (the
+human, 2026-11). `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
 before it is written** — ask, don't infer it from the hardware.
 
 Five things a new agent should not re-derive:

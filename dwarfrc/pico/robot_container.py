@@ -19,6 +19,7 @@ from commands.coral_commands import (
     UnjamCommand,
 )
 from commands.elevator_commands import (
+    ForwardGripperCommand,
     HoldCommand,
     RequestCommand,
     ReverseGripperCommand,
@@ -195,9 +196,10 @@ class RobotContainer:
         self.bind_pressed("game_preload_coral",
                           RequestCommand("game_preload_coral", sm.preload_coral,
                                          when_disabled=True))
-        # Held: the gripper runs out in any state, overriding only the
-        # gripper (commands/elevator_commands.py).
+        # Held: the gripper runs out (R1) or in (L3) in any state,
+        # overriding only the gripper (commands/elevator_commands.py).
         self.bind_held("reverse_gripper", ReverseGripperCommand(self.gripper))
+        self.bind_held("forward_gripper", ForwardGripperCommand(self.gripper))
 
     # ------------------------------------------------------------ binding api
     def bind_held(self, action, command):

@@ -627,6 +627,7 @@ Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
 | D-pad right | HANDOFF at once, and the handoff starts (force HANDOFF) - for a coral the cradle missed; also while disabled, then it runs after the enable's homing |
 | Pull the hotspot's plug for a moment while enabled | `link stale` then `link acquired`: the robot re-enables **without homing** and carries on (`link back - resuming ...`). Disable before the link returns, or wait over a second (the driver station disables itself), and the next enable homes as usual |
 | Hold R1 | The gripper runs out at `GRIPPER_EJECT_SPEED`, whatever the state; nothing else moves or changes |
+| Hold L3 (click the left stick) | The gripper runs in at `GRIPPER_FORWARD_SPEED`, whatever the state - even during a score's push-out; nothing else moves or changes. Hold R1 too and the button pressed last wins |
 | Darken the cradle while holding a coral | Nothing - the cradle is ignored in CORAL_IN_GRIPPER and L1-L4 |
 | Block the carriage mid-move (a stick, not fingers) | After `SAFETY_CURRENT_MS` it stops and `elevator_fault` turns red. Nothing on the scoring end moves - not even after re-enabling - until home (D-pad down) |
 
