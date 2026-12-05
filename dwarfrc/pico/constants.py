@@ -502,7 +502,7 @@ HANDOFF_DELAY_MS = 0
 #                       a little risky the way it is built (2026-10).
 #   "HANDOFF"           in the cradle. The auto enable homes, then the
 #                       handoff runs. Tested.
-GAME_PRELOAD_STATE = "CORAL_IN_GRIPPER"
+GAME_PRELOAD_STATE = "HANDOFF"
 
 # --------------------------------------------------------------- status lights
 # Both RGB LEDs are COMMON ANODE: a leg lights when its pin goes LOW, so

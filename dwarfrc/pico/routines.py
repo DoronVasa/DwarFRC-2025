@@ -33,12 +33,12 @@ from commands.routine import HOME, Pose, Routine, Step
 # ----------------------------------------------------------------- poses
 # Values from the human's spec where given; PLACEHOLDER = tune on the robot.
 POSES = {
-    "EMPTY":            Pose(elevator=3,  arm=180),
-    "CORAL_IN_GRIPPER": Pose(elevator=6,  arm=85),
-    "L1":               Pose(elevator=14, arm=80),     
-    "L2":               Pose(elevator=9, arm=25),     
-    "L3":               Pose(elevator=27, arm=25),
-    "L4":               Pose(elevator=46, arm=5),  
+    "EMPTY":            Pose(elevator=5,  arm=180),
+    "CORAL_IN_GRIPPER": Pose(elevator=6,  arm=80),
+    "L1":               Pose(elevator=16 , arm=100),     
+    "L2":               Pose(elevator=5, arm=25),     
+    "L3":               Pose(elevator=23, arm=25),
+    "L4":               Pose(elevator=44, arm=20),  
 }
 
 # Speed of a plain pose-to-pose move (0..1).
@@ -60,21 +60,21 @@ HANDOFF = Routine("handoff", [
 # the elevator re-homes. L2-L4 tuned on the robot (2026-10); L1 is still a
 # placeholder that only spits the coral out where the robot is standing.
 SCORE = {
-    "L1": Routine("score L1", [Step(gripper=-1.0, time_ms=1000)]),
+    "L1": Routine("score L1", [Step(elevator=15, elevator_speed=0.5, gripper=-1.0, time_ms=1000)]),
     "L2": Routine("score L2", [
-    Step(elevator=3, elevator_speed=0.5, arm=32, arm_speed=0.6),
+    Step(elevator=HOME, elevator_speed=0.5, arm=38, arm_speed=0.6),
     Step(gripper=-1.0, time_ms=400),
     Step(arm=90, arm_speed=1.0, time_ms=200),
     Step(gripper=0.0),
     ]),
     "L3": Routine("score L3", [
-    Step(elevator=21, elevator_speed=0.5, arm=32, arm_speed=0.6),
+    Step(elevator=16, elevator_speed=0.5, arm=32, arm_speed=0.6),
     Step(gripper=-1.0, time_ms=400),
     Step(arm=90, arm_speed=1.0, time_ms=200),
     Step(gripper=0.0),
     ]),
     "L4": Routine("score L4", [
-    Step(elevator=44, elevator_speed=0.5, arm=30, arm_speed=0.6),
+    Step(elevator=42, elevator_speed=0.3, arm=50, arm_speed=0.6),
     Step(gripper=-1.0, time_ms=400),
     Step(arm=90, arm_speed=1.0, time_ms=200),
     Step(gripper=0.0),
