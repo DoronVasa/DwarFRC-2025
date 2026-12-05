@@ -70,7 +70,13 @@ test (`ARCHITECTURE.md` §21): no homing when the robot re-enables
 because the link came back, force HANDOFF on D-pad right, the game's
 preload state in `GAME_PRELOAD_STATE` (now the gripper - untested on the
 robot), and the elevator's "drop after a level" read as an overshoot,
-with a tuning fix proposed. `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
+with a tuning fix proposed. **Input lag (2026-10, `ARCHITECTURE.md`
+§25):** the robot now makes its own WiFi network, "DwarFRC", which the
+PC joins (no phone hotspot; `docs/SETUP.md` §2 and §5), acts on a control
+frame the moment it lands, sends telemetry in steps, drops frames over
+100 ms late, and repeats button presses (protocol 2 - the firmware and the
+driver station must come from the same checkout). Runs on the robot (the
+human, 2026-11). `ROADMAP.md` Phase 3 sets the order. **Each mechanism's behaviour is specified by the human
 before it is written** — ask, don't infer it from the hardware.
 
 Five things a new agent should not re-derive:
@@ -242,6 +248,11 @@ pc/                      # PySide6 driver station
 | what Export to PlotJuggler writes | nothing, for a telemetry key - every key is exported. A driver-station value: `DriverStation._ds_sample()` in `pc/app.py`. The rules: `pc/recording/plotjuggler.py`, `ARCHITECTURE.md` §22 |
 | battery warning / alarm / storage thresholds, how long a dip is ignored | top of `pc/battery.py` (`ARCHITECTURE.md` §23) |
 | what the latency trace records | robot: `main.Robot.TICK_COLS`, `comms/link.py` `RX_COLS`; DS: `DriverStation.TRACE_COLS`; on/off and caps: `constants.TRACE_*` (`ARCHITECTURE.md` §24) |
+| the robot's own WiFi network or the phone hotspot; its name, channel | `constants.WIFI_MODE` / `AP_SSID` / `AP_CHANNEL`; the password is `AP_PASSWORD` in `secrets.py` (`docs/SETUP.md` §2) |
+| when the control tick runs (on each frame, or a fixed 20 ms) | `constants.TICK_ON_FRAME` / `TICK_MIN_GAP_MS` / `TICK_FALLBACK_MS` (`main.TickPacer`, `ARCHITECTURE.md` §25) |
+| how late a control frame may be before it is dropped | `constants.FRAME_MAX_LATE_MS` |
+| how many frames repeat each button press | `pc/protocol.py` `EDGE_REPEAT` / `EDGE_MAX_AGE_MS` |
+| which plots the driver station shows, how often they redraw | `pc/ui/telemetry_view.py` (`REDRAW_MS`) |
 | how far back the export offers, or the memory cap | `pc/recording/plotjuggler.py` `WINDOWS`, `pc/recording/recorder.py` `MAX_BYTES` |
 
 ## Conventions

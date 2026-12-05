@@ -127,17 +127,28 @@ USB cable where you can grab it whenever wheels are spinning.
 
 ## 2. Configure WiFi credentials
 
-`pico/constants.py` imports credentials from `secrets.py`, which is
-gitignored so they never end up in the repo.
+**The robot makes its own WiFi network**, called **DwarFRC**, and the PC
+joins it - no phone hotspot in between (`ARCHITECTURE.md` §25). The robot
+is always `192.168.4.1` on it. `constants.WIFI_MODE = "ap"` selects this;
+`"sta"` goes back to joining a phone hotspot (end of this section).
 
-On your computer, copy `pico/secrets.example.py` to `pico/secrets.py` and
-fill in `WIFI_SSID` and `WIFI_PASSWORD`. In Thonny: open
-`secrets.example.py` from the top (computer) pane, **File → Save as…**,
-name it `secrets.py`, edit the two values.
+`pico/constants.py` imports the password from `secrets.py`, which is
+gitignored so it never ends up in the repo.
 
-It gets uploaded to the board along with everything else in §3.
+1. In Thonny, open `pico/secrets.example.py` from the top (computer) pane,
+   **File → Save as…**, name it `secrets.py` (same folder).
+2. Set `AP_PASSWORD` to a password of **8 characters or more**. Anyone who
+   joins DwarFRC can drive the robot, so not `12345678`. Without it the
+   network does not start, and the Shell says `own network not started:
+   set AP_PASSWORD`.
+3. It gets uploaded to the board along with everything else in §3.
 
-Two things about phone hotspots specifically:
+The channel is `constants.AP_CHANNEL` (6). If a crowded room makes the
+link lag, try 1 or 11.
+
+**Going back to the phone hotspot:** set `WIFI_MODE = "sta"` in
+`constants.py`, fill in `WIFI_SSID` and `WIFI_PASSWORD` in `secrets.py`,
+and upload both. Two things about phone hotspots:
 
 - Use a **2.4GHz** hotspot. The CYW43 radio on the Pico 2 W is 2.4GHz
   only. On most Android phones this is a hotspot setting; on iPhone,
@@ -228,9 +239,33 @@ reaching SDL and no amount of app-side configuration will fix it.
 
 ---
 
-## 5. Join the same network and run
+## 5. Join the robot's network and run
 
-Put the PC on the same phone hotspot as the Pico, then:
+Power the robot. About two seconds after boot the Shell (if Thonny is
+connected) says `own network "DwarFRC" up on channel 6 - join it from the
+PC`.
+
+**Join DwarFRC from the PC, the first time:**
+
+1. Click the WiFi icon at the bottom right of the screen and pick
+   **DwarFRC**.
+2. Tick **Connect automatically**, then **Connect**, and type the
+   `AP_PASSWORD` from `secrets.py`.
+3. Windows says **No internet** - that is correct, the robot is not the
+   internet. If you need the internet while driving, plug your phone into
+   the PC with a USB cable and turn on **USB tethering** on the phone: the
+   internet comes over the cable while the WiFi talks to the robot.
+4. **Make the network Private** - otherwise Windows Firewall drops the
+   robot's telemetry and the driver station never sees it: Settings →
+   Network & internet → Wi-Fi → **DwarFRC** (or "Manage known networks" →
+   DwarFRC) → **Network profile type: Private**.
+5. If the PC keeps hopping back to another WiFi network that has internet,
+   untick "Connect automatically" on that other network.
+
+From then on the PC joins DwarFRC by itself whenever the robot is on,
+including after the robot reboots (give it a few seconds).
+
+Then start the driver station:
 
 ```bash
 cd pc
@@ -263,13 +298,13 @@ exercises one layer.
 | 2 | Watch the Connection panel | Telemetry "receiving"; last packet under ~150ms |
 | 3 | Watch the Log panel | Pico's boot lines appear, including `MCP23017 online at 0x20` and `MAG3110 online`. No WARN about pins or PWM slices |
 | 4 | Watch the State panel, and the robot | `enabled` FALSE, `failsafe` FALSE, `link_ok` TRUE, `loop_hz` ≈ 50. The RSL **and the Pico's onboard LED** are both solid |
-| 5 | Check the plots | Loop rate scrolls steadily near 50Hz. Battery is empty — the INA226 has no code yet, this is correct |
+| 5 | Check the plots | The battery and the cradle plots redraw twice a second. `loop_hz` in the System tab is ≈ 50 while the driver station is sending (the robot ticks on each frame), ≈ 40 with no driver station |
 | 6 | Click DISABLED to enable | Button turns green; `enabled` goes TRUE in telemetry within ~100ms. The RSL and onboard LED go dark at once, then blink together |
 | 7 | Move the left stick — **robot on blocks** | `drive` values in the State panel (Drive tab) track the stick, `wheel_duty` follows, the wheels turn. `mcp_ok` stays TRUE |
 | 8 | Press **Triangle** | Log shows `drive frame -> robot-oriented`; press again to switch back |
 | 9 | Press **Space** | Instantly DISABLED; `drive` snaps to zero |
 | 10 | Enable, then unplug the controller | Auto-DISABLES, reason shown under the button |
-| 11 | Enable, then power-cycle the Pico | PC auto-DISABLES on link loss, then rediscovers and reconnects on its own. Robot comes back DISABLED |
+| 11 | Enable, then power-cycle the Pico | PC auto-DISABLES on link loss. The PC's WiFi drops with the robot's network and rejoins DwarFRC by itself a few seconds after boot; the driver station rediscovers the robot. Robot comes back DISABLED |
 | 12 | Enable, then kill `app.py` | On the Pico's serial: `link stale (250ms) - failsafe, motors zeroed` within ~250ms. The RSL stops blinking and goes solid at the same moment |
 
 Step 12 is the important one. It is the whole safety argument: the robot
@@ -592,6 +627,7 @@ Ctrl-D to boot `main.py`, connect the driver station, elevator clear.
 | D-pad right | HANDOFF at once, and the handoff starts (force HANDOFF) - for a coral the cradle missed; also while disabled, then it runs after the enable's homing |
 | Pull the hotspot's plug for a moment while enabled | `link stale` then `link acquired`: the robot re-enables **without homing** and carries on (`link back - resuming ...`). Disable before the link returns, or wait over a second (the driver station disables itself), and the next enable homes as usual |
 | Hold R1 | The gripper runs out at `GRIPPER_EJECT_SPEED`, whatever the state; nothing else moves or changes |
+| Hold L3 (click the left stick) | The gripper runs in at `GRIPPER_FORWARD_SPEED`, whatever the state - even during a score's push-out; nothing else moves or changes. Hold R1 too and the button pressed last wins |
 | Darken the cradle while holding a coral | Nothing - the cradle is ignored in CORAL_IN_GRIPPER and L1-L4 |
 | Block the carriage mid-move (a stick, not fingers) | After `SAFETY_CURRENT_MS` it stops and `elevator_fault` turns red. Nothing on the scoring end moves - not even after re-enabling - until home (D-pad down) |
 
@@ -738,13 +774,19 @@ the link; and both logs as `log/robot/text`, `log/ds/text` with a plottable
 `.../level` (0 DEBUG, 1 INFO, 2 WARN, 3 ERROR) - plot it with the dots
 style to see where warnings fall.
 
-For **input lag** (`ARCHITECTURE.md` §24 lists every column): plot
+For **input lag** (`ARCHITECTURE.md` §24 lists every column, §25 what was
+fixed and what the numbers were): plot
 `trace/tick/input_age_ms` (how old the command was when the robot acted
 on it), `trace/rx/uplink_ms` and `ds/telemetry_delay_ms` (WiFi each way),
 `trace/tick/late_ms` and `trace/tick/dur_us` (the robot's loop),
 `ds/tick/interval_ms` and `ds/tick/handler_ms` (the driver station's), and
 `ds/tick/left_x` against `trace/tick/duty_fl` to see a stick move reach a
-wheel. These are 50 Hz rows; plot them with the dots style.
+wheel. These are 50 Hz rows; plot them with the dots style. Since §25:
+`trace/tick/woke` is 1 for a tick a frame started (0: the 25 ms fallback),
+`trace/rx/late_ms` how much later than the best case each frame came
+(over 100: dropped, counted in `rx/late`), `tel_block_us` the longest the
+telemetry held the robot's loop, and `gc_us_max` the longest garbage
+collection.
 
 Robot values sit on the **Pico's** clock (each sample when it was taken,
 not when WiFi delivered it), so their spacing is exact even over a jittery
@@ -779,6 +821,33 @@ Thresholds are at the top of `pc/battery.py` (`ARCHITECTURE.md` §23).
 ---
 
 ## 7. Troubleshooting
+
+**DwarFRC does not show up in the PC's WiFi list.**
+Connect Thonny and look at the Shell: `own network not started: set
+AP_PASSWORD` means `secrets.py` has no password of 8+ characters (§2).
+No message at all - `main.py` is not running (§3). Still nothing: the PC
+may only be looking at 5 GHz; DwarFRC is 2.4 GHz on channel
+`AP_CHANNEL`.
+
+**Joined DwarFRC, but no beacon and no telemetry.**
+The network is probably **Public**: make it Private (§5 step 4). Then
+check the firewall rule in §5. Typing `192.168.4.1` in the driver
+station's address field skips discovery, but telemetry still needs the
+firewall open.
+
+**The log says the robot's firmware speaks another protocol, and buttons
+do nothing.**
+The driver station and the firmware are from different versions of the
+repo - since protocol 2 (`ARCHITECTURE.md` §25) button presses travel
+differently. Upload the whole `pico/` folder from the same checkout as the
+driver station (§3).
+
+**The robot stops for a moment and `rx/late` goes up.**
+Frames are arriving more than 100 ms late, and the robot drops them
+rather than act on old commands (`ARCHITECTURE.md` §25). Something
+stalled the WiFi: distance, a crowded channel (try another
+`AP_CHANNEL`), or the PC's WiFi powersaving (Device Manager → the WiFi
+adapter → Power Management).
 
 **L2 does nothing.**
 Check `robot_state` in the State panel. Intake only runs in EMPTY: one coral
@@ -852,7 +921,8 @@ Something is shading the cradle long enough to look like a coral. See
 §6c step 2: raise `CRADLE_DROP_FRACTION` or `CRADLE_DROP_MS`. Watch the
 cradle plot while it happens.
 
-**No beacon, but the Pico's serial shows WiFi up.**
+**No beacon, but the Pico's serial shows WiFi up** (phone hotspot, `WIFI_MODE
+= "sta"`; on the robot's own network see the DwarFRC entries above).
 Most likely your hotspot drops broadcast traffic between clients (Android
 hotspots and anything with AP client isolation commonly do). Type the
 Pico's IP from step 3 into the manual override field in the Connection
@@ -862,14 +932,18 @@ convenience, not a dependency.
 **Beacon arrives but no telemetry.**
 The Pico learns where to send telemetry from the source address of your
 control frames, so this usually means your control frames are not
-arriving. Check the firewall (step 5), and confirm the PC is on the
-hotspot and not on wired Ethernet or a different WiFi.
+arriving. Check the firewall (step 5), and confirm the PC is on DwarFRC
+(or the hotspot) and not on wired Ethernet or a different WiFi.
 
 **`loop_hz` well below 50, or `loop_overruns` climbing.**
-Something in the tick is taking too long. Check `free_mem` in the State
-grid for a slow leak, and confirm `WIFI_POWER_SAVE = False` in
-`constants.py` — with power save on, the radio parks between beacons and
-adds tens to hundreds of milliseconds of latency.
+The robot ticks on each control frame, so `loop_hz` follows the driver
+station: ~50 while it sends, ~40 (the 25 ms fallback) without it. Below
+that while the driver station runs, something is holding the loop -
+`loop_overruns` counts ticks held over `TICK_LATE_MS`. Check
+`tel_block_us` and `gc_us_max` (System tab), `free_mem` for a slow leak,
+and confirm `WIFI_POWER_SAVE = False` in `constants.py` — with power save
+on, the radio parks between beacons and adds tens to hundreds of
+milliseconds of latency.
 
 **Sticks do the wrong thing, or a trigger acts like a stick.**
 The app prefers SDL's GameController API, which gets DualSense mapping

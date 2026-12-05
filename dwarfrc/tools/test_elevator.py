@@ -78,7 +78,8 @@ PROFILE = dict(
     INA226_SHUNT_OHMS=0.1, INA226_RETRY_MS=500, INA226_STALE_MS=100,
     ARM_MIN_US=544, ARM_MAX_US=2400, ARM_MIN_ANGLE=0, ARM_MAX_ANGLE=180,
     ARM_MAX_DEG_PER_S=600, ARM_SETTLE_MS=150,
-    GRIPPER_HOLD_SPEED=0.0, GRIPPER_EJECT_SPEED=1.0, HANDOFF_DELAY_MS=300,
+    GRIPPER_HOLD_SPEED=0.0, GRIPPER_EJECT_SPEED=1.0, GRIPPER_FORWARD_SPEED=1.0,
+    HANDOFF_DELAY_MS=300,
     GAME_PRELOAD_STATE="HANDOFF",
     PICKUP_REVERSE_MS=250, CRADLE_DROP_FRACTION=0.5, CRADLE_DROP_MS=100,
     CRADLE_REARM_MS=300, CRADLE_MIN_AMBIENT=1500,
@@ -422,6 +423,17 @@ check("an override wins over set() while it lasts (%s, %s), and lets go to the l
       % (a, b, c), a == -1.0 and b == -1.0 and near(c, 0.7))
 grip.set_override(-1.0); grip.stop()
 check("stop() clears the override too", grip.override is None and grip.motor.duty() == 0.0)
+grip.set(0.2)
+grip.set_override(-1.0, "R1"); grip.set_override(0.8, "L3")
+a = grip.motor.duty()
+grip.set_override(-1.0, "R1")                      # R1 re-asserted on the next tick
+b = grip.motor.duty()
+grip.set_override(None, "L3"); c = grip.motor.duty()
+grip.set_override(None, "R1"); d = grip.motor.duty()
+check("two overrides: the one pressed last wins (%s), re-asserting the other does not jump it "
+      "ahead (%s); letting go hands back to the other (%s), then to set() (%s)" % (a, b, c, d),
+      near(a, 0.8) and near(b, 0.8) and c == -1.0 and near(d, 0.2))
+grip.stop()
 
 # ========================================================= routine player
 print("\n== routine player ==")
@@ -1094,6 +1106,40 @@ tick(enabled=False, held={R1}, n=3)
 check("R1 while DISABLED does nothing", GR.motor.duty() == 0.0)
 tick(enabled=False, n=2); tick(); homing_done(); settle()
 
+print("\n-- L3: the gripper in, in any state --")
+L3B = "forward_gripper"
+tick(held={L3B}, n=3)
+check("L3 held holding a coral: the gripper runs IN at GRIPPER_FORWARD_SPEED, nothing else changes",
+      near(GR.motor.duty(), constants.GRIPPER_FORWARD_SPEED) and SM.state == CORAL_IN_GRIPPER
+      and SM.active is None)
+tick()
+check("...released: back to what the pose asked for (off)", GR.motor.duty() == 0.0)
+with patched(GRIPPER_FORWARD_SPEED=0.4):
+    tick(held={L3B}, n=2)
+    check("GRIPPER_FORWARD_SPEED is read from constants (0.4)", near(GR.motor.duty(), 0.4))
+    tick()
+press("elevator_l4"); settle()
+check("(at L4)", SM.state == L4 and at(L4))
+press("score")
+until(lambda: GR.speed < 0, 300)
+check("scoring: the routine pushes the coral out (%s)..." % GR.speed, GR.speed < 0)
+tick(held={L3B}, n=2)
+check("...L3 held turns the gripper IN instead, and the routine carries on under it",
+      near(GR.motor.duty(), 1.0) and SM.active is not None and SM.active.name.startswith("score"))
+tick(held={L3B, R1}, n=2)
+check("R1 pressed while L3 is held: the later press wins - out", near(GR.motor.duty(), -1.0))
+tick(held={L3B}, n=2)
+check("...R1 let go: L3 again - in", near(GR.motor.duty(), 1.0))
+tick(held={R1}, n=2)
+tick(held={R1, L3B}, n=2)
+check("L3 pressed while R1 is held: in", near(GR.motor.duty(), 1.0))
+tick()
+until(lambda: SM.state == EMPTY and SM.active is None, 2000); homing_done(); settle()
+press("force_coral_in_gripper"); settle()           # as the next section expects
+tick(enabled=False, held={L3B}, n=3)
+check("L3 while DISABLED does nothing", GR.motor.duty() == 0.0)
+tick(enabled=False, n=2); tick(); homing_done(); settle()
+
 print("\n-- the link drops for a moment --")
 def link_drop(**kw):
     """The PC's frames stop until the watchdog disables the robot. The
@@ -1519,7 +1565,7 @@ ACTIONS = json.load(open(os.path.join(ROOT, "pc/input/bindings.json")))["actions
 BUTTON_FOR = dict((action, button) for button, action in ACTIONS.items())
 SCORING = ("elevator_l1", "elevator_l2", "elevator_l3", "elevator_l4", "score", "home_elevator",
            "force_coral_in_gripper", "force_handoff")
-for action in SCORING + ("reset_state", "reverse_gripper", "toggle_field_oriented"):
+for action in SCORING + ("reset_state", "reverse_gripper", "forward_gripper", "toggle_field_oriented"):
     button = BUTTON_FOR.get(action)
     b = Bindings(os.path.join(ROOT, "pc/input/bindings.json"))
     held, pressed, _ = b.actions_from(Snap({button: True}) if button else Snap({}))
@@ -1529,9 +1575,10 @@ check("the Pico binds every scoring-end action as a PRESS",
 check("...and only home, force-CORAL_IN_GRIPPER and force-HANDOFF also work while disabled",
       [a for a in SCORING if rc._bindings[a][1].runsWhenDisabled()]
       == ["home_elevator", "force_coral_in_gripper", "force_handoff"])
-check("R1 (reverse_gripper) is a HELD binding that does nothing while disabled",
-      rc._bindings["reverse_gripper"][0] == "held"
-      and not rc._bindings["reverse_gripper"][1].runsWhenDisabled())
+check("R1 (reverse_gripper) and L3 (forward_gripper) are HELD bindings that do nothing while disabled",
+      all(rc._bindings[a][0] == "held" and not rc._bindings[a][1].runsWhenDisabled()
+          for a in ("reverse_gripper", "forward_gripper")))
+check("...L3 is the left stick's click", BUTTON_FOR.get("forward_gripper") == "l3")
 
 print("\n" + "=" * 54)
 print("FAILURES: %d" % len(fails))

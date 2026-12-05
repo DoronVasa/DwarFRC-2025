@@ -42,7 +42,7 @@ TABS = (
         "wheel_duty", "drive",
     )),
     ("System", (
-        "link_ok", "wifi", "wifi_rssi", "battery_v", "loop_hz", "ctl_seq",
+        "link_ok", "wifi", "wifi_rssi", "wifi_clients", "battery_v", "loop_hz", "ctl_seq",
         "ctl_age_ms", "loop_overruns", "free_mem", "wdt_trips", "mcp_ok",
         "mcp_errors", "commands_running", "actions_held", "rx",
     )),

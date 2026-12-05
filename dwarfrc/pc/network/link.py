@@ -33,6 +33,7 @@ class Link(QObject):
         self.trace_count = 0
         self.sent_count = 0
         self.send_errors = 0
+        self.edges = protocol.EdgeEvents()
 
         self._sock = QUdpSocket(self)
         bound = self._sock.bind(
@@ -61,9 +62,11 @@ class Link(QObject):
     def send_control(self, enabled, vx, vy, omega, held, pressed, released):
         if not self.target_ip:
             return False
+        now = protocol.pc_now_ms()
+        self.edges.add(pressed, released, now)
         self.seq += 1
         msg = protocol.make_control(
-            self.seq, enabled, vx, vy, omega, held, pressed, released
+            self.seq, enabled, vx, vy, omega, held, self.edges.take(now)
         )
         written = self._sock.writeDatagram(
             protocol.encode(msg),

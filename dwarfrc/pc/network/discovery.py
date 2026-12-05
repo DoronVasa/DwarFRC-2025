@@ -20,6 +20,7 @@ import protocol
 class Discovery(QObject):
     picoAddressChanged = Signal(str)      # new IP
     beaconAgeChanged = Signal(object)     # ms since last beacon, or None
+    protocolMismatch = Signal(int)        # the robot speaks another protocol version
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -27,6 +28,7 @@ class Discovery(QObject):
         self.manual_ip = None
         self.last_beacon_ms = None
         self.beacons_seen = 0
+        self.robot_proto = None
 
         self._sock = QUdpSocket(self)
         bound = self._sock.bind(
@@ -51,6 +53,11 @@ class Discovery(QObject):
                     continue
                 self.beacons_seen += 1
                 self.last_beacon_ms = protocol.pc_now_ms()
+                proto = protocol.beacon_proto(msg)
+                if proto != self.robot_proto:
+                    self.robot_proto = proto
+                    if proto is not None and proto != protocol.PROTOCOL_VERSION:
+                        self.protocolMismatch.emit(proto)
                 # Trust the sender address over the self-reported IP: if
                 # the two disagree, the packet actually came from the
                 # former, which is where replies must go.

@@ -43,10 +43,23 @@ TMP = tempfile.mkdtemp(prefix="dwarfrc_latency_")
 class Stop(Exception): pass
 
 class OneLoop:
-    """Stands in for asyncio inside a firmware task: the first sleep ends
-    the task, so one pass of its loop runs."""
-    def __init__(s): s.slept = []
-    async def sleep_ms(s, ms): s.slept.append(ms); raise Stop()
+    """Stands in for asyncio inside a firmware task: the first real sleep
+    ends the task, so one pass of its loop runs. sleep_ms(0) is a yield
+    (telemetry is sent in steps) and lets the pass carry on."""
+    TimeoutError = TimeoutError
+    class Event:
+        def __init__(e): e.flag = False
+        def set(e): e.flag = True
+        def clear(e): e.flag = False
+        async def wait(e): pass
+    def __init__(s): s.slept = []; s.yields = 0
+    async def sleep_ms(s, ms):
+        if ms == 0:
+            s.yields += 1
+            return
+        s.slept.append(ms); raise Stop()
+    async def wait_for_ms(s, aw, ms):
+        aw.close(); s.slept.append(ms); raise Stop()
 
 def run_once(task, module):
     shim = OneLoop(); real = module.asyncio; module.asyncio = shim
@@ -81,7 +94,7 @@ link.sock.queue = [frame(10, 9000), frame(11, 9020), frame(12, 9040)]
 run_once(link.task_receive, link_module)
 rows = link.rx_trace
 check("three frames waiting in one drain: three rows - Pico read time, seq, the PC's send time, "
-      "accepted, place in the burst", [r[1:] for r in rows] == [[10, 9000, 1, 1], [11, 9020, 1, 2], [12, 9040, 1, 3]]
+      "accepted, place in the burst", [r[1:5] for r in rows] == [[10, 9000, 1, 1], [11, 9020, 1, 2], [12, 9040, 1, 3]]
       and all(r[0] == CLOCK() for r in rows))
 check("...rx_burst_max says a frame queued behind two others", link.rx_burst_max == 3)
 check("...and the frame in force keeps its PC send time (seq 12, sent at 9040)",

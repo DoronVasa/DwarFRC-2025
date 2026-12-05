@@ -253,11 +253,17 @@ Two consequences worth knowing before wiring:
 
 ## Networking
 
-- The Pico connects to the phone's mobile hotspot as a WiFi station.
-- The PC joins the same hotspot and talks to the Pico over that network.
-- No fixed/static IP is assumed — the phone hotspot's DHCP server may
-  reassign addresses, so the link design includes a discovery beacon
-  rather than a hardcoded Pico IP (see `ARCHITECTURE.md`).
+- **Since 2026-10 the Pico makes its own WiFi network ("DwarFRC") and the
+  PC joins it** - one hop through the air, no phone in between, decided by
+  the human during the input-lag work (`ARCHITECTURE.md` §25). The Pico is
+  always 192.168.4.1 on it; the PC gets an address from the Pico.
+- The original setup is still one setting away (`constants.WIFI_MODE =
+  "sta"`): the Pico joins the phone's mobile hotspot as a WiFi station
+  and the PC joins the same hotspot.
+- No fixed/static IP is assumed by the driver station either way — a
+  hotspot's DHCP server may reassign addresses, so the link design
+  includes a discovery beacon rather than a hardcoded Pico IP (see
+  `ARCHITECTURE.md`).
 
 ## Software goals (two-sided framework)
 

@@ -22,6 +22,10 @@ python3 tools/test_battery.py  # the DS battery warnings: levels, spikes ignored
                                # discharge, the latch, storage, never disabling
 python3 tools/test_latency.py  # latency traces: the robot's receive/tick rows and trace
                                # message, and an export checked against known clocks
+python3 tools/test_network.py  # the input-lag fixes: telemetry sent in steps, the tick
+                               # on frame arrival (the real control loop, virtual clock),
+                               # late frames dropped, repeated button events, the
+                               # robot's own WiFi network on a fake network module
 python3 tools/test_export.py   # the DS's Export to PlotJuggler: every telemetry and DS
                                # value has a column, robot time, the windows, the
                                # recorder, and each file read back the way PlotJuggler

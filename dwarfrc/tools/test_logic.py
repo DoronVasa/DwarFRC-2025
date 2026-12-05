@@ -312,9 +312,13 @@ check("release edge emitted once",
       released == ["reset_field_forward"] and held == [])
 
 import protocol as pc_protocol
-msg = pc_protocol.make_control(1, True, 0.5, 0, 0, ["a"], ["a"], [])
+msg = pc_protocol.make_control(1, True, 0.5, 0, 0, ["a"], [[7, "a", 1], [8, "b", 0]])
 rt = protocol.validate_control(pc_protocol.decode(pc_protocol.encode(msg))[0])
 check("PC frame round-trips through Pico validator", rt is not None and rt["vx"] == 0.5)
+check("...button events too: numbered, in order, press or release",
+      rt["events"] == [(7, "a", True), (8, "b", False)])
+check("both sides speak the same protocol version",
+      pc_protocol.PROTOCOL_VERSION == constants.PROTOCOL_VERSION == 2)
 
 print("\n" + "="*54)
 print("FAILURES: %d" % len(fails))
